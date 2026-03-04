@@ -1,0 +1,21 @@
+[Unit]
+Description=Traxen Django Backend (Gunicorn)
+After=network.target
+
+[Service]
+User=ubuntu
+Group=www-data
+WorkingDirectory=/home/ubuntu/traxen/traxen_be
+Environment="DJANGO_ENV=production"
+EnvironmentFile=/home/ubuntu/traxen/traxen_be/.env
+ExecStart=/home/ubuntu/traxen/traxen_be/venv/bin/gunicorn spending_tracker.wsgi \
+    --bind unix:/run/traxen.sock \
+    --workers 3 \
+    --timeout 120 \
+    --access-logfile /var/log/traxen/access.log \
+    --error-logfile /var/log/traxen/error.log
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
