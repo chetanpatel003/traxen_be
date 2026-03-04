@@ -1,0 +1,527 @@
+from django.db import models
+from django.contrib.auth.models import User
+from account.models import Account
+
+
+class Category(models.Model):
+    name = models.CharField(max_length=100)
+    description = models.TextField(blank=True)
+    icon = models.CharField(max_length=100, blank=True)
+    is_expense = models.BooleanField(default=True)  # False means income category
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return self.name
+
+    class Meta:
+        verbose_name = 'Category'
+        verbose_name_plural = 'Categories'
+
+
+class Merchant(models.Model):
+    """
+    Represents a merchant/vendor where transactions occur.
+    Stores normalized merchant information for better categorization and analytics.
+    """
+    name = models.CharField(
+        max_length=200,
+        unique=True,
+        db_index=True,
+        help_text="Normalized merchant name (lowercase, trimmed)"
+    )
+    display_name = models.CharField(
+        max_length=200,
+        blank=True,
+        help_text="User-friendly display name"
+    )
+    category = models.ForeignKey(
+        Category,
+        on_delete=models.SET_NULL,
+        related_name='merchants',
+        null=True,
+        blank=True,
+        help_text="Default category for this merchant"
+    )
+    icon = models.CharField(
+        max_length=100,
+        blank=True,
+        help_text="Emoji or icon identifier"
+    )
+    logo_url = models.URLField(
+        blank=True,
+        help_text="URL to merchant logo"
+    )
+    website = models.URLField(
+        blank=True,
+        help_text="Merchant website"
+    )
+    is_verified = models.BooleanField(
+        default=False,
+        help_text="Whether this merchant is verified/curated"
+    )
+    transaction_count = models.PositiveIntegerField(
+        default=0,
+        help_text="Number of transactions with this merchant"
+    )
+    aliases = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Alternative names/spellings for this merchant"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return self.display_name or self.name
+
+    class Meta:
+        verbose_name = 'Merchant'
+        verbose_name_plural = 'Merchants'
+        ordering = ['name']
+        indexes = [
+            models.Index(fields=['name']),
+            models.Index(fields=['category']),
+        ]
+
+    @classmethod
+    def normalize_name(cls, name):
+        """Normalize merchant name for consistent matching"""
+        if not name:
+            return ""
+        return name.lower().strip()
+
+    @classmethod
+    def get_or_create_merchant(cls, raw_name, category=None):
+        """
+        Get or create a merchant from a raw name.
+        Handles normalization and alias matching.
+        """
+        if not raw_name:
+            return None
+        
+        normalized = cls.normalize_name(raw_name)
+        
+        # Try exact match first
+        merchant = cls.objects.filter(name=normalized).first()
+        if merchant:
+            merchant.transaction_count += 1
+            merchant.save(update_fields=['transaction_count', 'updated_at'])
+            return merchant
+        
+        # Try alias match
+        merchant = cls.objects.filter(aliases__contains=[normalized]).first()
+        if merchant:
+            merchant.transaction_count += 1
+            merchant.save(update_fields=['transaction_count', 'updated_at'])
+            return merchant
+        
+        # Create new merchant
+        display_name = raw_name.strip()
+        # Title case for display name
+        if display_name and len(display_name) > 2:
+            display_name = ' '.join(word.capitalize() for word in display_name.split())
+        
+        merchant = cls.objects.create(
+            name=normalized,
+            display_name=display_name,
+            category=category,
+            transaction_count=1
+        )
+        return merchant
+
+    def add_alias(self, alias):
+        """Add an alias for this merchant"""
+        normalized_alias = self.normalize_name(alias)
+        if normalized_alias and normalized_alias not in self.aliases:
+            self.aliases.append(normalized_alias)
+            self.save(update_fields=['aliases', 'updated_at'])
+
+
+class Transaction(models.Model):
+    TRANSACTION_TYPES = (
+        ('expense', 'Expense'),
+        ('income', 'Income'),
+    )
+
+    RECURRING_FREQUENCIES = (
+        ('daily', 'Daily'),
+        ('weekly', 'Weekly'),
+        ('monthly', 'Monthly'),
+        ('yearly', 'Yearly'),
+    )
+
+    NEED_OR_WANT_CHOICES = (
+        ('need', 'Need'),
+        ('want', 'Want'),
+    )
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='transactions', null=True)
+    account = models.ForeignKey(Account, on_delete=models.CASCADE, related_name='transactions', null=True)
+    category = models.ForeignKey(Category, on_delete=models.PROTECT, related_name='transactions', null=True)
+    merchant = models.ForeignKey(
+        Merchant,
+        on_delete=models.SET_NULL,
+        related_name='transactions',
+        null=True,
+        blank=True,
+        help_text="Merchant/vendor for this transaction"
+    )
+    merchant_raw = models.CharField(
+        max_length=200,
+        blank=True,
+        help_text="Original merchant name from SMS (for reference)"
+    )
+    transaction_type = models.CharField(max_length=10, choices=TRANSACTION_TYPES)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    description = models.TextField(blank=True)
+    date = models.DateTimeField()
+    
+    # Recurring transaction fields
+    is_recurring = models.BooleanField(default=False)
+    recurring_frequency = models.CharField(max_length=10, choices=RECURRING_FREQUENCIES, null=True, blank=True)
+    recurring_start = models.DateTimeField(null=True, blank=True)
+    recurring_end = models.DateTimeField(null=True, blank=True)
+    
+    # Additional metadata
+    is_auto = models.BooleanField(default=False)  # True if automatically created
+    sms_hash = models.CharField(max_length=64, null=True, blank=True, unique=True, db_index=True)  # Unique identifier for SMS-based transactions
+    need_or_want = models.CharField(max_length=4, choices=NEED_OR_WANT_CHOICES, default='need')  # Added need_or_want field
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        merchant_str = self.merchant.display_name if self.merchant else self.merchant_raw or ""
+        return f"{self.transaction_type} - {self.amount} - {merchant_str}"
+
+    class Meta:
+        ordering = ['-date']
+        verbose_name = 'Transaction'
+        verbose_name_plural = 'Transactions'
+        indexes = [
+            models.Index(fields=['sms_hash']),
+            models.Index(fields=['merchant']),
+        ]
+
+
+class Tag(models.Model):
+    name = models.CharField(max_length=100)
+
+
+class MerchantAlias(models.Model):
+    """
+    Maps merchant name variations to canonical merchant names.
+    Helps normalize different spellings and formats of the same merchant.
+    """
+    alias = models.CharField(
+        max_length=100,
+        unique=True,
+        db_index=True,
+        help_text="Merchant name variation (normalized lowercase)"
+    )
+    canonical_merchant = models.ForeignKey(
+        Merchant,
+        on_delete=models.CASCADE,
+        related_name='alias_mappings',
+        help_text="The canonical merchant this alias maps to"
+    )
+    confidence = models.FloatField(
+        default=1.0,
+        help_text="Confidence level of this alias mapping (0.0 to 1.0)"
+    )
+    user_confirmed = models.BooleanField(
+        default=False,
+        help_text="Whether this alias was confirmed by a user"
+    )
+    usage_count = models.PositiveIntegerField(
+        default=0,
+        help_text="Number of times this alias has been used"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.alias} → {self.canonical_merchant.display_name}"
+
+    class Meta:
+        verbose_name = 'Merchant Alias'
+        verbose_name_plural = 'Merchant Aliases'
+        indexes = [
+            models.Index(fields=['alias']),
+            models.Index(fields=['canonical_merchant']),
+        ]
+
+    @classmethod
+    def find_canonical_merchant(cls, merchant_name: str):
+        """
+        Find the canonical merchant for a given name or alias.
+        
+        Args:
+            merchant_name: Raw merchant name to look up
+            
+        Returns:
+            Merchant object if found, None otherwise
+        """
+        if not merchant_name:
+            return None
+        
+        # Normalize the name for lookup
+        normalized = Merchant.normalize_name(merchant_name)
+        
+        # Try to find an alias
+        alias = cls.objects.filter(alias=normalized).first()
+        if alias:
+            # Increment usage count
+            alias.usage_count += 1
+            alias.save(update_fields=['usage_count', 'updated_at'])
+            return alias.canonical_merchant
+        
+        return None
+
+    @classmethod
+    def create_alias(cls, alias_name: str, canonical_merchant, 
+                    confidence: float = 1.0, user_confirmed: bool = False):
+        """
+        Create or update an alias mapping.
+        
+        Args:
+            alias_name: The alias/variation name
+            canonical_merchant: The canonical Merchant object
+            confidence: Confidence score (0.0 to 1.0)
+            user_confirmed: Whether this was confirmed by a user
+            
+        Returns:
+            MerchantAlias object
+        """
+        if not alias_name or not canonical_merchant:
+            return None
+        
+        normalized = Merchant.normalize_name(alias_name)
+        
+        alias, created = cls.objects.update_or_create(
+            alias=normalized,
+            defaults={
+                'canonical_merchant': canonical_merchant,
+                'confidence': confidence,
+                'user_confirmed': user_confirmed,
+            }
+        )
+        
+        if not created and user_confirmed:
+            # If user confirmed, update the confirmation status
+            alias.user_confirmed = True
+            alias.confidence = max(alias.confidence, confidence)
+            alias.save(update_fields=['user_confirmed', 'confidence', 'updated_at'])
+        
+        return alias
+
+
+class MerchantCategoryMap(models.Model):
+    """
+    Maps merchants to categories for auto-categorization of SMS transactions.
+    User-specific mappings take precedence over global mappings.
+    When a user manually categorizes a transaction, this mapping is updated.
+    """
+    user = models.ForeignKey(
+        User, 
+        on_delete=models.CASCADE, 
+        related_name='merchant_mappings',
+        null=True,
+        blank=True,
+        help_text="If null, this is a global/default mapping"
+    )
+    merchant = models.ForeignKey(
+        Merchant,
+        on_delete=models.CASCADE,
+        related_name='category_mappings',
+        null=True,
+        blank=True,
+        help_text="The merchant being mapped"
+    )
+    category = models.ForeignKey(
+        Category, 
+        on_delete=models.CASCADE, 
+        related_name='merchant_mappings'
+    )
+    confidence_score = models.FloatField(
+        default=1.0,
+        help_text="Confidence level: 1.0 for user-set, lower for auto-detected"
+    )
+    usage_count = models.PositiveIntegerField(
+        default=1,
+        help_text="Number of times this mapping has been used"
+    )
+    is_user_defined = models.BooleanField(
+        default=False,
+        help_text="True if user explicitly set this mapping"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        user_str = self.user.username if self.user else "Global"
+        return f"{self.merchant.display_name} → {self.category.name} ({user_str})"
+
+    class Meta:
+        verbose_name = 'Merchant Category Map'
+        verbose_name_plural = 'Merchant Category Maps'
+        unique_together = ['user', 'merchant']
+        indexes = [
+            models.Index(fields=['merchant']),
+            models.Index(fields=['user', 'merchant']),
+        ]
+
+    @classmethod
+    def get_category_for_merchant(cls, merchant, user=None):
+        """
+        Get the best category for a merchant.
+        Priority: User-specific mapping > Global mapping > Merchant default > None
+        """
+        if not merchant:
+            return None
+        
+        # If merchant is a string, get or create the Merchant object
+        if isinstance(merchant, str):
+            merchant_obj = Merchant.get_or_create_merchant(merchant)
+            if not merchant_obj:
+                return None
+        else:
+            merchant_obj = merchant
+        
+        # First, try user-specific mapping
+        if user:
+            user_mapping = cls.objects.filter(
+                user=user, 
+                merchant=merchant_obj
+            ).first()
+            if user_mapping:
+                user_mapping.usage_count += 1
+                user_mapping.save(update_fields=['usage_count', 'updated_at'])
+                return user_mapping.category
+        
+        # Fall back to global mapping
+        global_mapping = cls.objects.filter(
+            user__isnull=True, 
+            merchant=merchant_obj
+        ).first()
+        if global_mapping:
+            global_mapping.usage_count += 1
+            global_mapping.save(update_fields=['usage_count', 'updated_at'])
+            return global_mapping.category
+        
+        # Fall back to merchant's default category
+        if merchant_obj.category:
+            return merchant_obj.category
+        
+        return None
+
+    @classmethod
+    def update_or_create_mapping(cls, merchant, category, user=None, is_user_defined=True):
+        """
+        Create or update a merchant-category mapping.
+        User-defined mappings always override existing ones.
+        Also updates the merchant's default category if it's a global mapping.
+        """
+        if not merchant or not category:
+            return None
+        
+        # If merchant is a string, get or create the Merchant object
+        if isinstance(merchant, str):
+            merchant_obj = Merchant.get_or_create_merchant(merchant, category)
+            if not merchant_obj:
+                return None
+        else:
+            merchant_obj = merchant
+        
+        mapping, created = cls.objects.update_or_create(
+            user=user,
+            merchant=merchant_obj,
+            defaults={
+                'category': category,
+                'is_user_defined': is_user_defined,
+                'confidence_score': 1.0 if is_user_defined else 0.8,
+            }
+        )
+        
+        if not created:
+            mapping.usage_count += 1
+            mapping.save(update_fields=['usage_count', 'updated_at'])
+        
+        # Update merchant's default category if this is a global mapping
+        if user is None and is_user_defined:
+            merchant_obj.category = category
+            merchant_obj.save(update_fields=['category', 'updated_at'])
+        
+        return mapping
+
+
+class UserMerchantMapping(models.Model):
+    """
+    User-specific merchant corrections for learning system.
+    Stores user edits to improve future parsing accuracy.
+    After 3+ confirmations, mappings are auto-applied without review.
+    """
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='merchant_learning_mappings',
+        help_text="User who made this correction"
+    )
+    sms_sender = models.CharField(
+        max_length=50,
+        db_index=True,
+        help_text="SMS sender identifier (e.g., bank code)"
+    )
+    original_merchant = models.CharField(
+        max_length=200,
+        help_text="Original merchant name from SMS"
+    )
+    corrected_merchant = models.ForeignKey(
+        Merchant,
+        on_delete=models.CASCADE,
+        related_name='user_corrections',
+        help_text="User's corrected merchant"
+    )
+    category = models.ForeignKey(
+        Category,
+        on_delete=models.CASCADE,
+        related_name='user_merchant_corrections',
+        help_text="User's preferred category for this merchant"
+    )
+    confirmation_count = models.PositiveIntegerField(
+        default=1,
+        help_text="Number of times user confirmed this mapping"
+    )
+    auto_apply = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text="Auto-apply after 3+ confirmations"
+    )
+    last_confirmed = models.DateTimeField(
+        auto_now=True,
+        help_text="Last time user confirmed this mapping"
+    )
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        help_text="When this mapping was first created"
+    )
+
+    def __str__(self):
+        return f"{self.user.username}: {self.original_merchant} → {self.corrected_merchant.display_name}"
+
+    class Meta:
+        verbose_name = 'User Merchant Mapping'
+        verbose_name_plural = 'User Merchant Mappings'
+        unique_together = ['user', 'sms_sender', 'original_merchant']
+        indexes = [
+            models.Index(fields=['user', 'sms_sender']),
+            models.Index(fields=['auto_apply']),
+            models.Index(fields=['user', 'sms_sender', 'original_merchant']),
+        ]
+
+    def increment_confirmation(self):
+        """Increment confirmation count and enable auto-apply after 3+ confirmations"""
+        self.confirmation_count += 1
+        if self.confirmation_count >= 3:
+            self.auto_apply = True
+        self.save(update_fields=['confirmation_count', 'auto_apply', 'last_confirmed'])

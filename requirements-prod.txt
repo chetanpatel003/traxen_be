@@ -1,0 +1,11 @@
+Django==5.0.6
+djangorestframework==3.14.0
+django-cors-headers==4.3.1
+requests==2.31.0
+gunicorn==21.2.0
+psycopg2-binary==2.9.9
+python-dotenv==1.0.0
+whitenoise==6.6.0
+dj-database-url==2.1.0
+twilio==8.10.0
+python-dateutil==2.9.0

@@ -1,0 +1,167 @@
+import re
+from datetime import datetime
+from decimal import Decimal
+from typing import Optional, Dict, Any
+
+
+class TransactionParser:
+    """Parse SMS messages to extract transaction information"""
+    
+    # Common bank SMS patterns
+    PATTERNS = {
+        'debit': [
+            r'(?:sent|debited|spent|paid|withdrawn)\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{2})?)',
+            r'(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{2})?)\s+(?:sent|debited|spent|paid|withdrawn)',
+            r'(?:debit|purchase)\s+of\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{2})?)',
+        ],
+        'credit': [
+            r'(?:credited|received|deposited)\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{2})?)',
+            r'(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{2})?)\s+(?:credited|received|deposited)',
+            r'(?:credit)\s+of\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{2})?)',
+        ],
+        'balance': [
+            r'(?:balance|bal|avbl bal|available balance)[\s:]+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{2})?)',
+            r'(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{2})?)\s+(?:balance|bal)',
+        ],
+        'account': [
+            r'a\/c\s+(?:no\.?)?\s*[xX*]*(\d{4,})',
+            r'account\s+(?:no\.?)?\s*[xX*]*(\d{4,})',
+            r'card\s+(?:no\.?)?\s*[xX*]*(\d{4,})',
+        ],
+        'merchant': [
+            r'(?:at|to|from)\s+([A-Z][A-Za-z0-9\s&\-\.]{2,30})',
+            r'(?:merchant|vendor)[\s:]+([A-Z][A-Za-z0-9\s&\-\.]{2,30})',
+        ],
+        'upi': [
+            r'UPI[/-]([A-Za-z0-9@\.\-]+)',
+            r'VPA[/-]([A-Za-z0-9@\.\-]+)',
+        ],
+        'date': [
+            r'(\d{1,2}[-/]\d{1,2}[-/]\d{2,4})',
+            r'(\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{2,4})',
+        ]
+    }
+    
+    # Known bank/financial institution senders
+    KNOWN_SENDERS = [
+        'SBIINB', 'HDFCBK', 'ICICIB', 'AXISBK', 'PNBSMS', 'BOISMS',
+        'UNIONBK', 'KOTAKBK', 'YESBK', 'INDBNK', 'SCBANK',
+        'PAYTM', 'GPAY', 'PHONEPE', 'AMAZNP', 'BHARTP'
+    ]
+    
+    @staticmethod
+    def clean_amount(amount_str: str) -> Decimal:
+        """Clean and convert amount string to Decimal"""
+        cleaned = amount_str.replace(',', '').strip()
+        return Decimal(cleaned)
+    
+    @staticmethod
+    def is_financial_sms(sender: str, message: str) -> bool:
+        """Check if SMS is from a financial institution"""
+        sender_upper = sender.upper()
+        
+        # Check known senders
+        if any(known in sender_upper for known in TransactionParser.KNOWN_SENDERS):
+            return True
+        
+        # Check for financial keywords
+        financial_keywords = [
+            'debited', 'credited', 'balance', 'account', 'transaction',
+            'payment', 'transfer', 'upi', 'card', 'bank', 'withdrawn'
+        ]
+        message_lower = message.lower()
+        return any(keyword in message_lower for keyword in financial_keywords)
+    
+    @staticmethod
+    def parse_sms(sender: str, message: str) -> Optional[Dict[str, Any]]:
+        """
+        Parse SMS message and extract transaction details
+        Returns dict with: type, amount, description, account_hint, merchant
+        """
+        if not TransactionParser.is_financial_sms(sender, message):
+            return None
+        
+        result = {
+            'type': None,
+            'amount': None,
+            'description': message[:200],
+            'account_hint': None,
+            'merchant': None,
+            'balance': None,
+            'upi_id': None,
+        }
+        
+        # Determine transaction type and extract amount
+        for pattern in TransactionParser.PATTERNS['debit']:
+            match = re.search(pattern, message, re.IGNORECASE)
+            if match:
+                result['type'] = 'expense'
+                result['amount'] = TransactionParser.clean_amount(match.group(1))
+                break
+        
+        # Also check for "payment of Rs.X to" pattern
+        if not result['amount']:
+            payment_pattern = r'payment\s+of\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{2})?)'
+            match = re.search(payment_pattern, message, re.IGNORECASE)
+            if match:
+                result['type'] = 'expense'
+                result['amount'] = TransactionParser.clean_amount(match.group(1))
+        
+        if not result['amount']:
+            for pattern in TransactionParser.PATTERNS['credit']:
+                match = re.search(pattern, message, re.IGNORECASE)
+                if match:
+                    result['type'] = 'income'
+                    result['amount'] = TransactionParser.clean_amount(match.group(1))
+                    break
+        
+        # Extract balance
+        for pattern in TransactionParser.PATTERNS['balance']:
+            match = re.search(pattern, message, re.IGNORECASE)
+            if match:
+                result['balance'] = TransactionParser.clean_amount(match.group(1))
+                break
+        
+        # Extract account number
+        for pattern in TransactionParser.PATTERNS['account']:
+            match = re.search(pattern, message, re.IGNORECASE)
+            if match:
+                result['account_hint'] = match.group(1)
+                break
+        
+        # Extract merchant/vendor with improved patterns
+        merchant_patterns = [
+            r'(?:at|to|from)\s+([A-Z][A-Za-z0-9\s&\-\.]{2,30}?)(?:\s+on|\s+using|\s+via|\s+Avl|\.|$)',
+            r'(?:merchant|vendor)[\s:]+([A-Z][A-Za-z0-9\s&\-\.]{2,30})',
+            r'payment\s+(?:of\s+)?(?:rs\.?\s*\d+(?:,\d+)*(?:\.\d{2})?\s+)?to\s+([A-Z][A-Za-z0-9\s&\-\.]{2,30}?)(?:\s+via|\s+on|\.|$)',
+            r'spent\s+on\s+([A-Z][A-Za-z0-9\s&\-\.]{2,30}?)(?:\s+using|\s+on|\.|$)',
+            r'debited.*?at\s+([A-Z][A-Za-z0-9\s&\-\.]{2,30}?)(?:\s+on|\s+using|\s+via|\s+Avl|\.|$)',
+            r'paid.*?to\s+([A-Z][A-Za-z0-9\s&\-\.]{2,30}?)(?:\s+via|\s+on|\.|$)',
+        ]
+        
+        for pattern in merchant_patterns:
+            match = re.search(pattern, message, re.IGNORECASE)
+            if match:
+                merchant = match.group(1).strip()
+                # Clean up merchant name - remove common suffixes and balance info
+                merchant = re.sub(r'\s+(?:ONLINE|PVT|LTD|LIMITED|INC|CORP)\.?$', '', merchant, flags=re.IGNORECASE)
+                merchant = re.sub(r'\s+(?:Avl|Bal|Balance).*$', '', merchant, flags=re.IGNORECASE)
+                merchant = re.sub(r'\..*$', '', merchant)  # Remove anything after a dot
+                
+                # Only accept if it looks like a valid merchant name
+                if len(merchant) > 2:
+                    result['merchant'] = merchant.title()  # Proper case
+                    break
+        
+        # Extract UPI ID
+        for pattern in TransactionParser.PATTERNS['upi']:
+            match = re.search(pattern, message, re.IGNORECASE)
+            if match:
+                result['upi_id'] = match.group(1)
+                break
+        
+        # Return None if we couldn't extract essential info
+        if not result['amount'] or not result['type']:
+            return None
+        
+        return result

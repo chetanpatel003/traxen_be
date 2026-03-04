@@ -1,0 +1,395 @@
+import re
+from django.utils import timezone
+from decimal import Decimal
+from typing import Optional, Dict, Any
+import hashlib
+
+from transaction.models import Transaction, Category, Merchant, MerchantCategoryMap, MerchantAlias
+from account.models import Account
+from account.account_discovery import AccountDiscovery, AccountLearningSystem
+from .models import SMSMessage
+from .merchant_cleaner import get_merchant_cleaner
+
+
+def clean_merchant_name(merchant_text: str) -> str:
+    """
+    Clean merchant name to remove clutter and format properly.
+    Now uses the EnhancedMerchantCleaner for better results.
+    
+    Args:
+        merchant_text: Raw merchant name from SMS
+        
+    Returns:
+        Clean, properly formatted merchant name
+    """
+    if not merchant_text:
+        return "Unknown"
+    
+    # Use the enhanced merchant cleaner
+    cleaner = get_merchant_cleaner()
+    return cleaner.clean_merchant_name(merchant_text)
+
+
+def find_account_by_hint(user, account_hint: str, sender: str, message: str = '') -> Optional[Account]:
+    """
+    Find user's account based on hints from SMS using intelligent discovery
+    Creates account if it doesn't exist
+    """
+    # Use intelligent account discovery
+    discovery = AccountDiscovery(user)
+    
+    # First try to assign to existing account
+    account = discovery.assign_account_intelligently({
+        'sender': sender,
+        'message': message,
+        'account_hint': account_hint
+    })
+    
+    # If no account found, discover and create from this SMS
+    if not account:
+        discovered = discovery.discover_accounts_from_sms_batch([{
+            'sender': sender,
+            'message': message
+        }])
+        
+        if discovered:
+            account = discovered[0]
+            print(f"Auto-created account: {account.name}")
+    
+    return account
+
+
+def get_or_create_category(transaction_type: str, merchant: str = None, category_name: str = None, user=None) -> Category:
+    """
+    Get or create appropriate category based on transaction details.
+    Uses MerchantCategoryMap for intelligent category selection.
+    
+    Priority:
+    1. User-specific merchant mapping
+    2. Global merchant mapping
+    3. Keyword-based categorization
+    4. Default category
+    """
+    is_expense = (transaction_type == 'expense')
+    
+    # First, try to get category from MerchantCategoryMap
+    if merchant:
+        mapped_category = MerchantCategoryMap.get_category_for_merchant(merchant, user)
+        if mapped_category:
+            return mapped_category
+    
+    # Use provided category name if available
+    if category_name:
+        # Try exact match (case-insensitive)
+        category = Category.objects.filter(
+            name__iexact=category_name
+        ).first()
+        
+        if category:
+            # Create mapping for future use
+            if merchant:
+                MerchantCategoryMap.update_or_create_mapping(
+                    merchant, category, user=None, is_user_defined=False
+                )
+            return category
+        
+        # Try partial match
+        category = Category.objects.filter(
+            name__icontains=category_name
+        ).first()
+        
+        if category:
+            if merchant:
+                MerchantCategoryMap.update_or_create_mapping(
+                    merchant, category, user=None, is_user_defined=False
+                )
+            return category
+        
+        # Try reverse match (category name contains parsed name)
+        for cat in Category.objects.all():
+            if category_name.lower() in cat.name.lower() or cat.name.lower() in category_name.lower():
+                if merchant:
+                    MerchantCategoryMap.update_or_create_mapping(
+                        merchant, cat, user=None, is_user_defined=False
+                    )
+                return cat
+    
+    # Try to categorize based on merchant/description using keywords
+    if merchant:
+        merchant_lower = merchant.lower()
+        category = None
+        
+        # Food & Dining
+        if any(word in merchant_lower for word in ['swiggy', 'zomato', 'restaurant', 'cafe', 'food', 'dominos', 'pizza', 'mcdonald', 'kfc', 'subway']):
+            category = Category.objects.get_or_create(
+                name='Food & Dining',
+                is_expense=True,
+                defaults={'description': 'Restaurants, groceries, food delivery', 'icon': '🍽️'}
+            )[0]
+        
+        # Transportation
+        elif any(word in merchant_lower for word in ['uber', 'ola', 'rapido', 'fuel', 'petrol', 'diesel', 'metro', 'bus', 'taxi']):
+            category = Category.objects.get_or_create(
+                name='Transportation',
+                is_expense=True,
+                defaults={'description': 'Fuel, taxi, public transport', 'icon': '🚗'}
+            )[0]
+        
+        # Shopping
+        elif any(word in merchant_lower for word in ['amazon', 'flipkart', 'myntra', 'ajio', 'shopping', 'mall', 'store']):
+            category = Category.objects.get_or_create(
+                name='Shopping',
+                is_expense=True,
+                defaults={'description': 'Clothing, electronics, online shopping', 'icon': '🛍️'}
+            )[0]
+        
+        # Bills & Utilities
+        elif any(word in merchant_lower for word in ['electricity', 'water', 'gas', 'internet', 'broadband', 'mobile', 'recharge', 'bill', 'utility']):
+            category = Category.objects.get_or_create(
+                name='Bills & Utilities',
+                is_expense=True,
+                defaults={'description': 'Electricity, water, internet, phone bills', 'icon': '💡'}
+            )[0]
+        
+        # Entertainment
+        elif any(word in merchant_lower for word in ['netflix', 'prime', 'hotstar', 'spotify', 'movie', 'cinema', 'theatre', 'game']):
+            category = Category.objects.get_or_create(
+                name='Entertainment',
+                is_expense=True,
+                defaults={'description': 'Movies, streaming, games, events', 'icon': '🎬'}
+            )[0]
+        
+        # Healthcare
+        elif any(word in merchant_lower for word in ['hospital', 'clinic', 'doctor', 'pharmacy', 'medicine', 'medical', 'health']):
+            category = Category.objects.get_or_create(
+                name='Healthcare',
+                is_expense=True,
+                defaults={'description': 'Medical, pharmacy, insurance', 'icon': '🏥'}
+            )[0]
+        
+        # Investment
+        elif any(word in merchant_lower for word in ['groww', 'zerodha', 'upstox', 'mutual', 'sip', 'stock', 'investment', 'trading']):
+            category = Category.objects.get_or_create(
+                name='Investment',
+                is_expense=True,
+                defaults={'description': 'Stocks, mutual funds, SIP', 'icon': '📈'}
+            )[0]
+        
+        # If category found via keywords, create mapping for future
+        if category:
+            MerchantCategoryMap.update_or_create_mapping(
+                merchant, category, user=None, is_user_defined=False
+            )
+            return category
+    
+    # Default categories
+    if is_expense:
+        default_name = 'General Expense'
+        icon = '💰'
+    else:
+        default_name = 'Other Income'
+        icon = '💵'
+    
+    # Get or create default category
+    category = Category.objects.get_or_create(
+        name=default_name,
+        is_expense=is_expense,
+        defaults={
+            'description': f'Auto-created category for {transaction_type}',
+            'icon': icon
+        }
+    )[0]
+    
+    return category
+
+
+def generate_sms_hash(sender: str, body: str, received_at, amount: Decimal) -> str:
+    """
+    Generate a unique hash for an SMS to prevent duplicates
+    Uses sender, body, timestamp, and amount to create unique identifier
+    """
+    # Create a string combining key SMS attributes
+    unique_string = f"{sender}|{body}|{received_at.isoformat()}|{amount}"
+    
+    # Generate SHA256 hash
+    return hashlib.sha256(unique_string.encode('utf-8')).hexdigest()
+
+
+def find_or_create_merchant_with_alias(raw_name: str, category=None) -> Optional[Merchant]:
+    """
+    Find or create a merchant, using alias matching for better normalization.
+    
+    This function:
+    1. Cleans the merchant name using EnhancedMerchantCleaner
+    2. Checks if an alias exists for this name
+    3. If alias found, returns the canonical merchant
+    4. If not found, checks for similar existing merchants (fuzzy matching)
+    5. Creates new merchant if no match found
+    6. Automatically creates aliases for variations
+    
+    Args:
+        raw_name: Raw merchant name from SMS
+        category: Optional category to associate with merchant
+        
+    Returns:
+        Merchant object or None
+    """
+    if not raw_name:
+        return None
+    
+    # Clean the merchant name
+    cleaner = get_merchant_cleaner()
+    cleaned_name = cleaner.clean_merchant_name(raw_name)
+    
+    if not cleaned_name or cleaned_name == "Unknown":
+        return None
+    
+    # Step 1: Check if an alias exists for this cleaned name
+    canonical_merchant = MerchantAlias.find_canonical_merchant(cleaned_name)
+    if canonical_merchant:
+        # Update transaction count
+        canonical_merchant.transaction_count += 1
+        canonical_merchant.save(update_fields=['transaction_count', 'updated_at'])
+        return canonical_merchant
+    
+    # Step 2: Try to find exact match by normalized name
+    normalized = Merchant.normalize_name(cleaned_name)
+    merchant = Merchant.objects.filter(name=normalized).first()
+    
+    if merchant:
+        merchant.transaction_count += 1
+        merchant.save(update_fields=['transaction_count', 'updated_at'])
+        return merchant
+    
+    # Step 3: Try fuzzy matching with existing merchants
+    # Get all existing merchant display names
+    existing_merchants = Merchant.objects.all()
+    if existing_merchants.exists():
+        existing_names = [m.display_name for m in existing_merchants]
+        similar_matches = cleaner.find_similar_names(cleaned_name, existing_names, threshold=0.85)
+        
+        if similar_matches:
+            # Found a similar merchant - use it and create an alias
+            similar_name, similarity = similar_matches[0]
+            canonical_merchant = Merchant.objects.filter(display_name=similar_name).first()
+            
+            if canonical_merchant:
+                # Create an alias for this variation
+                MerchantAlias.create_alias(
+                    alias_name=cleaned_name,
+                    canonical_merchant=canonical_merchant,
+                    confidence=similarity,
+                    user_confirmed=False
+                )
+                
+                canonical_merchant.transaction_count += 1
+                canonical_merchant.save(update_fields=['transaction_count', 'updated_at'])
+                return canonical_merchant
+    
+    # Step 4: No match found - create new merchant
+    merchant = Merchant.objects.create(
+        name=normalized,
+        display_name=cleaned_name,
+        category=category,
+        transaction_count=1
+    )
+    
+    # Create a self-referencing alias for future lookups
+    MerchantAlias.create_alias(
+        alias_name=cleaned_name,
+        canonical_merchant=merchant,
+        confidence=1.0,
+        user_confirmed=False
+    )
+    
+    return merchant
+
+
+def create_transaction_from_sms(
+    user,
+    sms: SMSMessage,
+    parsed_data: Dict[str, Any]
+) -> Optional[Transaction]:
+    """
+    Create a transaction from parsed SMS data
+    Returns None if transaction already exists (duplicate)
+    """
+    # Generate unique hash for this SMS
+    sms_hash = generate_sms_hash(
+        sms.sender,
+        sms.message_body,
+        sms.received_at,
+        parsed_data['amount']
+    )
+    
+    # Check if transaction with this hash already exists
+    existing = Transaction.objects.filter(sms_hash=sms_hash).first()
+    if existing:
+        print(f"Duplicate transaction detected (hash: {sms_hash[:16]}...), skipping")
+        return None
+    
+    # Find appropriate account using intelligent discovery
+    account = find_account_by_hint(
+        user,
+        parsed_data.get('account_hint'),
+        sms.sender,
+        sms.message_body
+    )
+    
+    if not account:
+        return None
+    
+    # Get or create category using parsed category name and MerchantCategoryMap
+    category = get_or_create_category(
+        parsed_data['type'],
+        parsed_data.get('merchant'),
+        parsed_data.get('category'),  # Use category from parser
+        user  # Pass user for user-specific mappings
+    )
+    
+    # Get or create Merchant object using enhanced alias matching
+    merchant_obj = None
+    merchant_raw = parsed_data.get('merchant', '')
+    if merchant_raw:
+        merchant_obj = find_or_create_merchant_with_alias(merchant_raw, category)
+    
+    # Build clean description - just show cleaned merchant name or simple description
+    if merchant_obj:
+        description = merchant_obj.display_name
+    elif parsed_data.get('upi_id'):
+        # For UPI transactions, show the UPI ID without the prefix
+        upi_id = parsed_data['upi_id']
+        if '@' in upi_id:
+            description = upi_id.split('@')[0]  # Show just the username part
+        else:
+            description = upi_id
+    else:
+        # Fallback to a simple description based on transaction type
+        if parsed_data['type'] == 'expense':
+            description = "Expense"
+        else:
+            description = "Income"
+    
+    # Create transaction with unique hash
+    transaction = Transaction.objects.create(
+        user=user,
+        account=account,
+        category=category,
+        merchant=merchant_obj,
+        merchant_raw=merchant_raw,
+        transaction_type=parsed_data['type'],
+        amount=parsed_data['amount'],
+        description=description,
+        date=sms.received_at,
+        is_auto=True,
+        sms_hash=sms_hash  # Store the unique hash
+    )
+    
+    # Update account balance
+    if parsed_data['type'] == 'expense':
+        account.current_balance -= Decimal(str(parsed_data['amount']))
+    else:
+        account.current_balance += Decimal(str(parsed_data['amount']))
+    account.save()
+    
+    return transaction
