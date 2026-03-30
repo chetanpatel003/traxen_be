@@ -1,0 +1,14 @@
+venv/
+__pycache__/
+*.pyc
+*.pyo
+db.sqlite3
+.env
+.git/
+.gitignore
+*.md
+deploy/
+test_*.py
+create_sample_data.py
+fix_missing_accounts.py
+auto_approve_pending.py

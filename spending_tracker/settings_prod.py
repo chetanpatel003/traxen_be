@@ -17,6 +17,11 @@ else:
     # Require ALLOWED_HOSTS to be set in production
     ALLOWED_HOSTS = ['localhost']
 
+# CSRF Trusted Origins — required for Django admin and any browser-initiated POST over HTTP/HTTPS
+# Populate via comma-separated env var, e.g. "http://35.154.146.91,https://traxen.in"
+csrf_trusted_str = os.environ.get('CSRF_TRUSTED_ORIGINS', 'http://35.154.146.91')
+CSRF_TRUSTED_ORIGINS = [origin.strip() for origin in csrf_trusted_str.split(',') if origin.strip()]
+
 # Database - Use DATABASE_URL environment variable
 if 'DATABASE_URL' in os.environ:
     DATABASES = {
@@ -38,7 +43,11 @@ else:
 # Static Files
 STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
 STATIC_URL = '/static/'
-STATICFILES_STORAGE = 'whitenoise.storage.CompressedStaticFilesStorage'
+STORAGES = {
+    'staticfiles': {
+        'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage',
+    },
+}
 
 # Media Files
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
@@ -46,7 +55,8 @@ MEDIA_URL = '/media/'
 
 # Security Settings (only if not in DEBUG mode)
 if not DEBUG:
-    SECURE_SSL_REDIRECT = True
+    # SSL redirect handled by Nginx — Django must not redirect, or health checks break
+    SECURE_SSL_REDIRECT = False
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True

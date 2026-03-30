@@ -8,14 +8,19 @@ Group=www-data
 WorkingDirectory=/home/ubuntu/traxen/traxen_be
 Environment="DJANGO_ENV=production"
 EnvironmentFile=/home/ubuntu/traxen/traxen_be/.env
+RuntimeDirectory=traxen
+ExecStartPre=/bin/mkdir -p /var/log/traxen
 ExecStart=/home/ubuntu/traxen/traxen_be/venv/bin/gunicorn spending_tracker.wsgi \
-    --bind unix:/run/traxen.sock \
+    --bind unix:/run/traxen/traxen.sock \
     --workers 3 \
     --timeout 120 \
+    --max-requests 1000 \
+    --max-requests-jitter 50 \
     --access-logfile /var/log/traxen/access.log \
     --error-logfile /var/log/traxen/error.log
 Restart=on-failure
 RestartSec=5
+SyslogIdentifier=traxen
 
 [Install]
 WantedBy=multi-user.target
