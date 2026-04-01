@@ -1,3 +1,4 @@
+from django.contrib.auth.models import User
 from rest_framework import serializers
 from account.models import Account, AccountType
 from transaction.models import Transaction, Category, Tag
@@ -32,12 +33,15 @@ class TagSerializer(serializers.ModelSerializer):
 class TransactionSerializer(serializers.ModelSerializer):
     category = CategorySerializer(read_only=True, allow_null=True)
     category_id = serializers.IntegerField(write_only=True, required=False, allow_null=True)
+    user = serializers.PrimaryKeyRelatedField(
+        queryset=User.objects.all(), write_only=True, required=False
+    )
     tag = TagSerializer(read_only=True, allow_null=True)
     account_name = serializers.CharField(source='account.name', read_only=True)
-    
+
     class Meta:
         model = Transaction
-        fields = ['id', 'account', 'account_name', 'category', 'category_id', 'tag', 'transaction_type', 
+        fields = ['id', 'user', 'account', 'account_name', 'category', 'category_id', 'tag', 'transaction_type',
                   'amount', 'description', 'merchant', 'date', 'is_recurring', 'is_auto', 'need_or_want', 'created_at']
     
     def create(self, validated_data):
