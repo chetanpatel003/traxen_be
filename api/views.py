@@ -90,29 +90,9 @@ class TransactionViewSet(viewsets.ModelViewSet):
                     is_user_defined=True
                 )
     
-    def create(self, request, *args, **kwargs):
-        """Override create to update MerchantCategoryMap and set user"""
-        # Set user from authenticated request
-        if request.user and request.user.is_authenticated:
-            # Create mutable copy of request data
-            data = request.data.copy()
-            data['user'] = request.user.id
-            request._full_data = data
-        else:
-            # No authentication - reject request
-            return Response(
-                {'error': 'Authentication required'},
-                status=status.HTTP_401_UNAUTHORIZED
-            )
-        
-        response = super().create(request, *args, **kwargs)
-        
-        if response.status_code == status.HTTP_201_CREATED:
-            # Get the created instance
-            instance = Transaction.objects.get(pk=response.data['id'])
-            self._update_merchant_category_mapping(instance)
-        
-        return response
+    def perform_create(self, serializer):
+        instance = serializer.save(user=self.request.user)
+        self._update_merchant_category_mapping(instance)
     
     def update(self, request, *args, **kwargs):
         """Override update to record learning when account/category changes"""

@@ -6,6 +6,9 @@ from django.utils import timezone
 import json
 from datetime import datetime, timedelta
 
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+
 from .models import SMSMessage
 from .parser import TransactionParser
 from .transaction_creator import create_transaction_from_sms
@@ -14,36 +17,23 @@ from .analytics_tracker import AnalyticsTracker
 from account.models import UserProfile
 
 
-@csrf_exempt
-@require_http_methods(["POST"])
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
 def receive_sms(request):
     """
     Endpoint to receive SMS from Android app
     Expected JSON format:
     {
-        "api_key": "your-secret-key",
         "sender": "SBIINB",
         "message": "Rs 500 debited from A/c XX1234 on 13-Nov-24",
-        "timestamp": "2024-11-13T10:30:00",
-        "user_id": 1
+        "timestamp": "2024-11-13T10:30:00"
     }
     """
     try:
-        data = json.loads(request.body)
-        
-        # Validate API key (you should set this in settings)
-        from django.conf import settings
-        api_key = data.get('api_key') or data.get('apiKey')  # Support both formats
-        expected_key = getattr(settings, 'SMS_API_KEY', 'your-secret-key-change-this-in-production')
-        if api_key != expected_key:
-            return JsonResponse({'error': 'Invalid API key'}, status=401)
-        
-        # Get user
-        user_id = data.get('user_id', 1)
-        try:
-            user = User.objects.get(id=user_id)
-        except User.DoesNotExist:
-            return JsonResponse({'error': 'User not found'}, status=404)
+        data = request.data
+
+        # User comes from the authenticated token
+        user = request.user
         
         # Parse timestamp
         timestamp_str = data.get('timestamp')
@@ -66,8 +56,9 @@ def receive_sms(request):
         )
         
         # Return appropriate response based on result
+        from rest_framework.response import Response
         if result['status'] == 'success':
-            return JsonResponse({
+            return Response({
                 'status': 'success',
                 'message': 'Transaction created',
                 'transaction_id': result['transaction_id'],
@@ -76,29 +67,28 @@ def receive_sms(request):
                 'processing_time_ms': result['processing_time_ms']
             })
         elif result['status'] == 'duplicate':
-            return JsonResponse({
+            return Response({
                 'status': 'duplicate',
                 'message': 'Transaction already exists (duplicate SMS)',
                 'sms_hash': result['sms_hash']
             })
         elif result['status'] == 'parse_failed':
-            return JsonResponse({
+            return Response({
                 'status': 'partial',
                 'message': 'SMS saved but could not parse',
                 'errors': result['errors'],
                 'parsed_data': result['parsed_data']
             })
         else:
-            return JsonResponse({
+            return Response({
                 'status': 'error',
                 'message': 'Processing failed',
                 'errors': result['errors']
             }, status=500)
-            
-    except json.JSONDecodeError:
-        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
     except Exception as e:
-        return JsonResponse({'error': str(e)}, status=500)
+        from rest_framework.response import Response
+        return Response({'error': str(e)}, status=500)
 
 
 @require_http_methods(["GET"])
