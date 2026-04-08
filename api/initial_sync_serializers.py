@@ -42,7 +42,7 @@ class SMSMessageInputSerializer(serializers.Serializer):
 
 class InitialSyncRequestSerializer(serializers.Serializer):
     """Serializer for initial sync request"""
-    user_id = serializers.IntegerField()
+    user_id = serializers.IntegerField(required=False)  # ignored — user comes from auth token
     sms_messages = SMSMessageInputSerializer(many=True)
     is_initial_sync = serializers.BooleanField(default=True)
 

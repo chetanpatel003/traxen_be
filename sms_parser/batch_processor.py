@@ -370,37 +370,24 @@ class BatchSMSProcessor:
             status='pending'  # Keep as pending for user review
         )
         
-        # AUTO-APPROVE DISABLED: Transactions now require manual review
-        # Users can review, edit, and approve transactions from the Review tab
-        # Keeping this code commented for reference:
-        # try:
-        #     from transaction.models import Transaction
-        #     
-        #     # Create actual transaction
-        #     actual_transaction = Transaction.objects.create(
-        #         user=self.user,
-        #         amount=pending_txn.amount,
-        #         merchant=merchant,
-        #         category=category,
-        #         transaction_type=transaction_type,
-        #         date=timestamp,
-        #         description=pending_txn.description or f"From {sender}",
-        #         is_auto=True  # Mark as auto-imported
-        #     )
-        #     
-        #     # Link pending transaction to actual transaction
-        #     pending_txn.approved_transaction = actual_transaction
-        #     pending_txn.save()
-        #     
-        #     logger.debug(
-        #         f"Auto-approved transaction: {transaction_type} ₹{parsed_data.get('amount')} "
-        #         f"from {merchant_name}"
-        #     )
-        # except Exception as e:
-        #     logger.error(f"Error auto-approving transaction: {e}")
-        #     # If auto-approve fails, keep as pending
-        #     pending_txn.status = 'pending'
-        #     pending_txn.save()
+        # Auto-approve: create actual transaction via transaction_creator
+        try:
+            from .transaction_creator import create_transaction_from_sms
+            actual_transaction = create_transaction_from_sms(
+                user=self.user,
+                sms=sms_message,
+                parsed_data=parsed_data
+            )
+            if actual_transaction:
+                pending_txn.status = 'approved'
+                pending_txn.save()
+                logger.debug(
+                    f"Auto-approved transaction: {transaction_type} ₹{parsed_data.get('amount')} "
+                    f"from {merchant_name}"
+                )
+        except Exception as e:
+            logger.error(f"Error auto-approving transaction: {e}")
+            # Keep as pending if auto-approve fails — user can review manually
         
         # Mark SMS as processed
         sms_message.processed = True
@@ -414,7 +401,7 @@ class BatchSMSProcessor:
             parser_used=parsed_data.get('parser_used', 'hybrid'),
             confidence=overall_confidence,
             amount=parsed_data.get('amount'),
-            auto_approved=True  # Mark as auto-approved
+            auto_approved=pending_txn.status == 'approved'
         )
         
         # Cache the SMS hash to prevent future duplicates

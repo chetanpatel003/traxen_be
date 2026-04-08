@@ -103,12 +103,20 @@ def approve_pending_transaction(request, pk):
     
     try:
         with db_transaction.atomic():
-            # Get user's default account (or first active account)
-            account = Account.objects.filter(
-                user=user,
-                is_active=True
-            ).first()
-            
+            # Try to match the account from the original SMS using account discovery
+            from account.account_discovery import AccountDiscovery
+            discovery = AccountDiscovery(user=user)
+            sms = pending_txn.sms_message
+            account = discovery.assign_account_intelligently({
+                'sender': sms.sender,
+                'message': sms.message_body,
+                'account_hint': discovery._extract_account_number(sms.message_body) or '',
+            })
+
+            # Fall back to first active account
+            if not account:
+                account = Account.objects.filter(user=user, is_active=True).first()
+
             if not account:
                 return Response(
                     {'error': 'No active account found. Please create an account first.'},
@@ -130,12 +138,20 @@ def approve_pending_transaction(request, pk):
                 sms_hash=f"pending_{pending_txn.id}_{pending_txn.sms_message.id}"
             )
             
+            # Update account balance
+            from decimal import Decimal
+            if pending_txn.transaction_type == 'expense':
+                account.current_balance -= Decimal(str(pending_txn.amount))
+            else:
+                account.current_balance += Decimal(str(pending_txn.amount))
+            account.save()
+
             # Update pending transaction status
             pending_txn.status = 'approved'
             pending_txn.reviewed_at = timezone.now()
             pending_txn.user_verified = True
             pending_txn.save()
-            
+
             # Mark SMS as processed
             sms_message = pending_txn.sms_message
             sms_message.processed = True

@@ -1,7 +1,8 @@
 """
 API views for Initial SMS Sync feature
 """
-from rest_framework.decorators import api_view
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 from django.contrib.auth.models import User
@@ -22,6 +23,7 @@ from .initial_sync_serializers import (
 
 
 @api_view(['POST'])
+@permission_classes([IsAuthenticated])
 def initial_sync_view(request):
     """
     Handle initial 30-day SMS sync with optimized batch processing
@@ -64,18 +66,10 @@ def initial_sync_view(request):
         )
     
     validated_data = serializer.validated_data
-    user_id = validated_data['user_id']
     sms_messages = validated_data['sms_messages']
     is_initial_sync = validated_data.get('is_initial_sync', True)
-    
-    # Get user
-    try:
-        user = User.objects.get(id=user_id)
-    except User.DoesNotExist:
-        return Response(
-            {'error': 'User not found'},
-            status=status.HTTP_404_NOT_FOUND
-        )
+
+    user = request.user
     
     # Get or create user profile
     profile, created = UserProfile.objects.get_or_create(user=user)
@@ -91,13 +85,18 @@ def initial_sync_view(request):
             status=status.HTTP_400_BAD_REQUEST
         )
     
+    # Auto-discover and create accounts from SMS batch before processing
+    from account.account_discovery import AccountDiscovery
+    discovery = AccountDiscovery(user=user)
+    discovery.discover_accounts_from_sms_batch(sms_messages)
+
     # Use optimized batch processor
     from sms_parser.batch_processor import create_batch_processor
     from django.conf import settings
-    
+
     use_llm = getattr(settings, 'USE_LLM_PARSER', False)
     processor = create_batch_processor(user=user, use_llm=use_llm)
-    
+
     # Process SMS messages in batches
     result = processor.process_batch(sms_messages)
     
