@@ -10,16 +10,14 @@ class TransactionParser:
     # Common bank SMS patterns
     PATTERNS = {
         'debit': [
-            r'(?:sent|debited|spent|paid|withdrawn)\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{2})?)',
-            r'(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{2})?)\s+(?:sent|debited|spent|paid|withdrawn)',
-            r'(?:debit|purchase)\s+of\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{2})?)',
-            r'(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)\s+(?:has\s+been\s+)?(?:debited|deducted|withdrawn)',
+            r'(?:sent|debited|spent|paid|withdrawn)\s+(?:with\s+)?(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
+            r'(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)\s+(?:has\s+been\s+)?(?:sent|debited|spent|paid|withdrawn)',
+            r'(?:debit|purchase)\s+of\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
         ],
         'credit': [
-            r'(?:credited|received|deposited)\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{2})?)',
-            r'(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{2})?)\s+(?:credited|received|deposited)',
-            r'(?:credit)\s+of\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{2})?)',
-            r'(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)\s+(?:has\s+been\s+)?(?:credited|deposited|received)',
+            r'(?:credited|received|deposited)\s+(?:with\s+)?(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
+            r'(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)\s+(?:has\s+been\s+)?(?:credited|received|deposited)',
+            r'(?:credit)\s+of\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
         ],
         'balance': [
             r'(?:balance|bal|avbl bal|available balance)[\s:]+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{2})?)',
