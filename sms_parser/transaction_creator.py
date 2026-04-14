@@ -337,7 +337,15 @@ def create_transaction_from_sms(
     )
     
     if not account:
-        return None
+        # Fallback: use first active account or create a default one
+        account = Account.objects.filter(user=user, is_active=True).first()
+        if not account:
+            account = Account.objects.create(
+                user=user,
+                name='Bank Account',
+                current_balance=Decimal('0.00'),
+                is_active=True,
+            )
     
     # Get or create category using parsed category name and MerchantCategoryMap
     category = get_or_create_category(

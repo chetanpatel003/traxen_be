@@ -13,11 +13,13 @@ class TransactionParser:
             r'(?:sent|debited|spent|paid|withdrawn)\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{2})?)',
             r'(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{2})?)\s+(?:sent|debited|spent|paid|withdrawn)',
             r'(?:debit|purchase)\s+of\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{2})?)',
+            r'(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)\s+(?:has\s+been\s+)?(?:debited|deducted|withdrawn)',
         ],
         'credit': [
             r'(?:credited|received|deposited)\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{2})?)',
             r'(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{2})?)\s+(?:credited|received|deposited)',
             r'(?:credit)\s+of\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{2})?)',
+            r'(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)\s+(?:has\s+been\s+)?(?:credited|deposited|received)',
         ],
         'balance': [
             r'(?:balance|bal|avbl bal|available balance)[\s:]+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{2})?)',
