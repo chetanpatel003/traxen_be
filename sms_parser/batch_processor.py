@@ -233,18 +233,19 @@ class BatchSMSProcessor:
             List of created PendingTransaction objects
         """
         pending_transactions = []
-        
-        # Use database transaction for batch atomicity
-        with db_transaction.atomic():
-            for sms_data in batch:
-                try:
+
+        for sms_data in batch:
+            try:
+                # Each SMS gets its own savepoint so a DB error in one
+                # does not abort the surrounding transaction on PostgreSQL.
+                with db_transaction.atomic():
                     pending_txn = self._process_single_sms(sms_data)
                     if pending_txn:
                         pending_transactions.append(pending_txn)
-                except Exception as e:
-                    logger.error(f"Error processing SMS: {str(e)}", exc_info=True)
-                    self.stats['failed'] += 1
-        
+            except Exception as e:
+                logger.error(f"Error processing SMS: {str(e)}", exc_info=True)
+                self.stats['failed'] += 1
+
         return pending_transactions
     
     def _process_single_sms(self, sms_data: Dict[str, Any]) -> PendingTransaction:
@@ -312,22 +313,17 @@ class BatchSMSProcessor:
             logger.debug(f"Failed to parse SMS from {sender} at {timestamp}")
             return None
         
-        # Get or create merchant (use simple approach to avoid JSON field issues)
+        # Get or create merchant — use get_or_create to avoid IntegrityError
+        # on the unique Merchant.name field under concurrent requests.
         merchant = None
         merchant_name = parsed_data.get('merchant', '') or ''
         if merchant_name:
             try:
-                # Try to get existing merchant by normalized name
                 normalized_name = Merchant.normalize_name(merchant_name)
-                merchant = Merchant.objects.filter(name=normalized_name).first()
-                
-                if not merchant:
-                    # Create new merchant
-                    merchant = Merchant.objects.create(
-                        name=normalized_name,
-                        display_name=merchant_name,
-                        transaction_count=0
-                    )
+                merchant, _ = Merchant.objects.get_or_create(
+                    name=normalized_name,
+                    defaults={'display_name': merchant_name, 'transaction_count': 0}
+                )
             except Exception as e:
                 logger.warning(f"Error creating merchant '{merchant_name}': {e}")
                 merchant = None
