@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.contrib.auth.models import User
 from rest_framework import serializers
 from account.models import Account, AccountType
@@ -44,6 +46,16 @@ class TransactionSerializer(serializers.ModelSerializer):
         fields = ['id', 'user', 'account', 'account_name', 'category', 'category_id', 'tag', 'transaction_type',
                   'amount', 'description', 'merchant', 'date', 'is_recurring', 'is_auto', 'need_or_want', 'created_at']
     
+    def validate_amount(self, value):
+        """
+        Ensure amount is always stored as a positive Decimal.
+        The sign of the transaction is determined by transaction_type (expense/income),
+        not by the sign of the amount. Silently take abs() so clients sending negative
+        values (e.g. -500 for an expense) don't receive a 400.
+        """
+        value = abs(value)
+        return value.quantize(Decimal('0.01'))
+
     def create(self, validated_data):
         category_id = validated_data.pop('category_id', None)
         transaction = Transaction.objects.create(**validated_data)

@@ -132,7 +132,11 @@ class TransactionViewSet(viewsets.ModelViewSet):
         old_category = instance.category
         
         logger.info(f"🔍 PROCEEDING WITH UPDATE - Transaction ID: {instance.id}")
-        
+
+        # Force partial=True so that PUT requests do not require all fields.
+        # This makes PUT behave like PATCH — only the supplied fields are updated.
+        kwargs['partial'] = True
+
         # Perform update
         response = super().update(request, *args, **kwargs)
         

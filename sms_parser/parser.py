@@ -10,9 +10,10 @@ class TransactionParser:
     # Common bank SMS patterns
     PATTERNS = {
         'debit': [
-            r'(?:sent|debited|spent|paid|withdrawn)\s+(?:with\s+)?(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
+            r'(?:sent|debited|spent|paid|withdrawn|charged)\s+(?:with\s+)?(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
             r'(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)\s+(?:has\s+been\s+)?(?:sent|debited|spent|paid|withdrawn)',
             r'(?:debit|purchase)\s+of\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
+            r'(?:transaction|txn)\s+of\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
         ],
         'credit': [
             r'(?:credited|received|deposited)\s+(?:with\s+)?(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
@@ -114,7 +115,19 @@ class TransactionParser:
                     result['type'] = 'income'
                     result['amount'] = TransactionParser.clean_amount(match.group(1))
                     break
-        
+
+        # Credit card guard: if a credit pattern fired but the message is about a
+        # credit card transaction (not a balance credit), override to 'expense'.
+        # The word "credit" in "credit card" is not a deposit signal; debit keywords
+        # such as "spent", "charged", "debited" or "has been charged" confirm an expense.
+        if result['type'] == 'income' and 'credit card' in message.lower():
+            debit_override_keywords = [
+                'spent', 'debited', 'charged', 'withdrawn', 'paid',
+                'has been charged', 'has been debited',
+            ]
+            if any(kw in message.lower() for kw in debit_override_keywords):
+                result['type'] = 'expense'
+
         # Extract balance
         for pattern in TransactionParser.PATTERNS['balance']:
             match = re.search(pattern, message, re.IGNORECASE)
