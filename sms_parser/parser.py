@@ -56,19 +56,41 @@ class TransactionParser:
         cleaned = amount_str.replace(',', '').strip()
         return Decimal(cleaned)
     
+    # Keywords that conclusively identify an OTP / verification message.
+    # These must be checked BEFORE any financial-keyword check so that
+    # OTP messages that mention amounts (e.g. "txn of INR X") are rejected.
+    OTP_KEYWORDS = [
+        'otp', 'one time password', 'one-time password',
+        'do not share', 'dont share', "don't share",
+        'verification code', 'verify code', 'secret code',
+        'otp valid', 'otp expires', 'use code', 'enter code',
+        'authentication code', '2fa', 'two factor',
+    ]
+
+    @staticmethod
+    def is_otp_sms(message: str) -> bool:
+        """Return True if the message is an OTP / verification SMS."""
+        message_lower = message.lower()
+        return any(kw in message_lower for kw in TransactionParser.OTP_KEYWORDS)
+
     @staticmethod
     def is_financial_sms(sender: str, message: str) -> bool:
         """Check if SMS is from a financial institution"""
+        # Reject OTP messages even if they mention amounts
+        if TransactionParser.is_otp_sms(message):
+            return False
+
         sender_upper = sender.upper()
-        
+
         # Check known senders
         if any(known in sender_upper for known in TransactionParser.KNOWN_SENDERS):
             return True
-        
+
         # Check for financial keywords
         financial_keywords = [
             'debited', 'credited', 'balance', 'account', 'transaction',
-            'payment', 'transfer', 'upi', 'card', 'bank', 'withdrawn'
+            'payment', 'transfer', 'upi', 'card', 'bank', 'withdrawn',
+            'spent', 'charged',
         ]
         message_lower = message.lower()
         return any(keyword in message_lower for keyword in financial_keywords)
