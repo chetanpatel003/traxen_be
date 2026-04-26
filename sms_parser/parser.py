@@ -10,14 +10,24 @@ class TransactionParser:
     # Common bank SMS patterns
     PATTERNS = {
         'debit': [
-            r'(?:sent|debited|spent|paid|withdrawn|charged)\s+(?:with\s+)?(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
-            r'(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)\s+(?:has\s+been\s+)?(?:sent|debited|spent|paid|withdrawn)',
+            # "debited/spent/paid/charged/sent/withdrawn [with] Rs.X"
+            r'(?:sent|debited|spent|paid|withdrawn|charged)\s+(?:with\s+|by\s+)?(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
+            # "Rs.X [has been] debited/spent/paid/withdrawn/sent/charged"
+            r'(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)\s+(?:has\s+been\s+)?(?:sent|debited|spent|paid|withdrawn|charged)',
+            # "debit/purchase of Rs.X"
             r'(?:debit|purchase)\s+of\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
+            # "transaction/txn of Rs.X"
             r'(?:transaction|txn)\s+of\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
+            # "used for INR/Rs. X" (ICICI/Kotak CC format)
+            r'used\s+for\s+(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
+            # "A/c is debited by Rs.X" already caught above, but also "debited with Rs.X on"
         ],
         'credit': [
-            r'(?:credited|received|deposited)\s+(?:with\s+)?(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
+            # "credited/received/deposited [with/by] Rs.X"
+            r'(?:credited|received|deposited)\s+(?:with\s+|by\s+)?(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
+            # "Rs.X [has been] credited/received/deposited"
             r'(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)\s+(?:has\s+been\s+)?(?:credited|received|deposited)',
+            # "credit of Rs.X"
             r'(?:credit)\s+of\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
         ],
         'balance': [
