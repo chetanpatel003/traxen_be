@@ -38,7 +38,7 @@ class TransactionViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]  # Require authentication
     
     def get_queryset(self):
-        queryset = Transaction.objects.all().order_by('-date')
+        queryset = Transaction.objects.all().order_by('-date', '-created_at')
         
         # Use authenticated user from token
         if self.request.user and self.request.user.is_authenticated:

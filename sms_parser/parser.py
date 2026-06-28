@@ -21,6 +21,10 @@ class TransactionParser:
             # "used for INR/Rs. X" (ICICI/Kotak CC format)
             r'used\s+for\s+(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
             # "A/c is debited by Rs.X" already caught above, but also "debited with Rs.X on"
+            # "debited/paid/charged for [text] of Rs.X" — SBI SI Fund Transfer format
+            r'(?:debited|paid|charged)\s+(?:for|towards)\s+(?:[^₹\n]*?\s+of\s+)?(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
+            # "charge/fee of Rs.X" — annual maintenance charge format
+            r'(?:charge|charges|fee|penalty)\s+of\s+(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
         ],
         'credit': [
             # "credited/received/deposited [with/by] Rs.X"
