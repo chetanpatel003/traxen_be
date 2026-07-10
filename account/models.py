@@ -218,3 +218,6 @@ class Account(models.Model):
         verbose_name = 'Account'
         verbose_name_plural = 'Accounts'
 
+# Import goal models so Django registers them in the 'account' app
+from .goal_models import Goal, GoalContribution  # noqa: E402, F401
+

@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from account.models import Account, AccountType
+from account.goal_models import Goal, GoalContribution
 from transaction.models import Transaction, Category, Tag, Merchant, MerchantCategoryMap
 from account.account_discovery import AccountLearningSystem
 from .serializers import (
@@ -89,10 +90,82 @@ class TransactionViewSet(viewsets.ModelViewSet):
                     user=instance.user,
                     is_user_defined=True
                 )
-    
+
+    def _validate_goal_ownership(self, goal, user):
+        """
+        Raise PermissionError if goal does not belong to user or is not active.
+        Returns True if validation passes.
+        """
+        if goal is None:
+            return True
+        if goal.user_id != user.id:
+            raise PermissionError("Goal does not belong to this user.")
+        if goal.status not in ('active', 'paused'):
+            raise ValueError("Goal is not active.")
+        return True
+
+    def _sync_goal_contribution(self, instance, old_goal=None):
+        """
+        Keep GoalContribution in sync with the transaction's goal field.
+
+        Rules:
+        - If the goal has not changed, do nothing.
+        - If the goal was removed (new goal is None), delete any existing contribution
+          for this transaction and adjust the old goal's current_amount downward.
+        - If the goal changed (or was newly set), delete any existing contribution for
+          this transaction on the old goal (adjusting its balance), then create a new
+          GoalContribution on the new goal (GoalContribution.save() will increment
+          the goal's current_amount automatically).
+        """
+        new_goal = instance.goal
+
+        old_goal_id = old_goal.id if old_goal else None
+        new_goal_id = new_goal.id if new_goal else None
+
+        if old_goal_id == new_goal_id:
+            return  # Nothing changed
+
+        # Remove contribution tied to this transaction on the old goal
+        if old_goal_id is not None:
+            old_contribution = GoalContribution.objects.filter(
+                transaction=instance, goal_id=old_goal_id
+            ).first()
+            if old_contribution:
+                # Reverse the amount from the goal before deleting
+                old_goal.refresh_from_db()
+                old_goal.current_amount = max(
+                    Decimal('0.00'),
+                    old_goal.current_amount - old_contribution.amount,
+                )
+                old_goal.save(update_fields=['current_amount', 'updated_at'])
+                old_contribution.delete()
+
+        # Create a new contribution on the new goal
+        if new_goal_id is not None:
+            GoalContribution.objects.create(
+                goal=new_goal,
+                transaction=instance,
+                amount=instance.amount,
+                note=f"Linked from transaction #{instance.id}",
+            )
+
     def perform_create(self, serializer):
+        # Validate goal ownership before saving
+        goal = serializer.validated_data.get('goal')
+        if goal is not None:
+            self._validate_goal_ownership(goal, self.request.user)
+
         instance = serializer.save(user=self.request.user)
         self._update_merchant_category_mapping(instance)
+
+        # Create GoalContribution if a goal was linked
+        if instance.goal_id is not None:
+            GoalContribution.objects.create(
+                goal=instance.goal,
+                transaction=instance,
+                amount=instance.amount,
+                note=f"Linked from transaction #{instance.id}",
+            )
     
     def update(self, request, *args, **kwargs):
         """Override update to record learning when account/category changes"""
@@ -130,8 +203,26 @@ class TransactionViewSet(viewsets.ModelViewSet):
         
         old_account = instance.account
         old_category = instance.category
-        
+        old_goal = instance.goal
+
         logger.info(f"🔍 PROCEEDING WITH UPDATE - Transaction ID: {instance.id}")
+
+        # Validate goal ownership if goal is being changed
+        incoming_goal_id = request.data.get('goal_id')
+        if incoming_goal_id is not None:
+            try:
+                new_goal = Goal.objects.get(pk=incoming_goal_id)
+                self._validate_goal_ownership(new_goal, request.user)
+            except Goal.DoesNotExist:
+                return Response(
+                    {'error': 'Goal not found.'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            except (PermissionError, ValueError) as exc:
+                return Response(
+                    {'error': str(exc)},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
         # Force partial=True so that PUT requests do not require all fields.
         # This makes PUT behave like PATCH — only the supplied fields are updated.
@@ -139,19 +230,22 @@ class TransactionViewSet(viewsets.ModelViewSet):
 
         # Perform update
         response = super().update(request, *args, **kwargs)
-        
+
         logger.info(f"🔍 UPDATE SUCCESSFUL - Status: {response.status_code}")
-        
+
         # Record learning if account changed
         instance.refresh_from_db()
         if old_account and instance.account and old_account.id != instance.account.id:
             AccountLearningSystem.record_user_correction(
                 instance, old_account, instance.account
             )
-        
+
         # Update MerchantCategoryMap if category changed
         self._update_merchant_category_mapping(instance, old_category)
-        
+
+        # Sync GoalContribution if goal changed
+        self._sync_goal_contribution(instance, old_goal=old_goal)
+
         return response
     
     def partial_update(self, request, *args, **kwargs):
@@ -172,28 +266,34 @@ class TransactionViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_401_UNAUTHORIZED
             )
         
-        old_account = instance.account
-        old_category = instance.category
-        
-        # Perform update
-        response = super().partial_update(request, *args, **kwargs)
-        
-        # Record learning if account changed
-        instance.refresh_from_db()
-        if old_account and instance.account and old_account.id != instance.account.id:
-            AccountLearningSystem.record_user_correction(
-                instance, old_account, instance.account
-            )
-        
-        # Update MerchantCategoryMap if category changed
-        self._update_merchant_category_mapping(instance, old_category)
-        
-        return response
-    
+        # Validate goal ownership if goal is being changed
+        incoming_goal_id = request.data.get('goal_id')
+        if incoming_goal_id is not None:
+            try:
+                new_goal = Goal.objects.get(pk=incoming_goal_id)
+                self._validate_goal_ownership(new_goal, request.user)
+            except Goal.DoesNotExist:
+                return Response(
+                    {'error': 'Goal not found.'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            except (PermissionError, ValueError) as exc:
+                return Response(
+                    {'error': str(exc)},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+        # Perform update.
+        # NOTE: DRF's partial_update delegates to self.update(), which is
+        # overridden above and already performs the account-learning, merchant-map
+        # update, and GoalContribution sync. Do NOT repeat them here — otherwise a
+        # PATCH runs the goal sync twice and double-counts Goal.current_amount.
+        return super().partial_update(request, *args, **kwargs)
+
     def destroy(self, request, *args, **kwargs):
         """Override destroy to ensure user can only delete their own transactions"""
         instance = self.get_object()
-        
+
         # SECURITY: Verify the transaction belongs to the user making the request
         if request.user and request.user.is_authenticated:
             # Use authenticated user
@@ -207,7 +307,20 @@ class TransactionViewSet(viewsets.ModelViewSet):
                 {'error': 'Authentication required'},
                 status=status.HTTP_401_UNAUTHORIZED
             )
-        
+
+        # Clean up GoalContribution before deleting the transaction
+        if instance.goal_id is not None:
+            contribution = GoalContribution.objects.filter(transaction=instance).first()
+            if contribution:
+                goal = instance.goal
+                goal.refresh_from_db()
+                goal.current_amount = max(
+                    Decimal('0.00'),
+                    goal.current_amount - contribution.amount,
+                )
+                goal.save(update_fields=['current_amount', 'updated_at'])
+                contribution.delete()
+
         return super().destroy(request, *args, **kwargs)
 
 

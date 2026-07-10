@@ -126,6 +126,14 @@ class GoalContribution(models.Model):
     Track individual contributions to goals
     """
     goal = models.ForeignKey(Goal, on_delete=models.CASCADE, related_name='contributions')
+    transaction = models.ForeignKey(
+        'transaction.Transaction',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='goal_contributions',
+        help_text="Transaction that created this contribution"
+    )
     amount = models.DecimalField(
         max_digits=12, 
         decimal_places=2,

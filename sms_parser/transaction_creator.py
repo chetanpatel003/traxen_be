@@ -357,7 +357,7 @@ def create_transaction_from_sms(
     
     # Get or create Merchant object using enhanced alias matching
     merchant_obj = None
-    merchant_raw = parsed_data.get('merchant', '')
+    merchant_raw = parsed_data.get('merchant') or ''
     if merchant_raw:
         merchant_obj = find_or_create_merchant_with_alias(merchant_raw, category)
     

@@ -183,6 +183,15 @@ class Transaction(models.Model):
     recurring_start = models.DateTimeField(null=True, blank=True)
     recurring_end = models.DateTimeField(null=True, blank=True)
     
+    goal = models.ForeignKey(
+        'account.Goal',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='transactions',
+        help_text="Goal this transaction contributes to"
+    )
+
     # Additional metadata
     is_auto = models.BooleanField(default=False)  # True if automatically created
     sms_hash = models.CharField(max_length=64, null=True, blank=True, unique=True, db_index=True)  # Unique identifier for SMS-based transactions

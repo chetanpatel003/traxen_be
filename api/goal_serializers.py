@@ -5,12 +5,25 @@ from dateutil.relativedelta import relativedelta
 
 
 class GoalContributionSerializer(serializers.ModelSerializer):
+    transaction_id = serializers.PrimaryKeyRelatedField(
+        source='transaction', read_only=True
+    )
+
     class Meta:
         model = GoalContribution
         fields = [
-            'id', 'amount', 'note', 'contribution_date', 'created_at'
+            'id', 'amount', 'note', 'contribution_date', 'created_at', 'transaction_id'
         ]
-        read_only_fields = ['id', 'created_at']
+        read_only_fields = ['id', 'created_at', 'transaction_id']
+
+
+class LinkedTransactionSerializer(serializers.Serializer):
+    """Minimal read-only representation of a transaction linked to a goal."""
+    id = serializers.IntegerField()
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2)
+    description = serializers.CharField()
+    date = serializers.DateTimeField()
+    transaction_type = serializers.CharField()
 
 
 class GoalSerializer(serializers.ModelSerializer):
@@ -18,19 +31,25 @@ class GoalSerializer(serializers.ModelSerializer):
     remaining_amount = serializers.ReadOnlyField()
     is_on_track = serializers.ReadOnlyField()
     contributions = GoalContributionSerializer(many=True, read_only=True)
-    
+    linked_transactions = serializers.SerializerMethodField()
+
     class Meta:
         model = Goal
         fields = [
             'id', 'name', 'icon', 'target_amount', 'current_amount',
             'timeline_months', 'status', 'start_date', 'target_date',
             'completed_date', 'progress_percentage', 'remaining_amount',
-            'is_on_track', 'contributions', 'created_at', 'updated_at'
+            'is_on_track', 'contributions', 'linked_transactions',
+            'created_at', 'updated_at'
         ]
         read_only_fields = [
             'id', 'current_amount', 'target_date', 'completed_date',
             'created_at', 'updated_at'
         ]
+
+    def get_linked_transactions(self, obj):
+        txns = obj.transactions.all()
+        return LinkedTransactionSerializer(txns, many=True).data
     
     def validate_target_amount(self, value):
         if value <= 0:

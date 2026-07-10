@@ -6,7 +6,7 @@ import logging
 from django.core.management.base import BaseCommand
 from django.contrib.auth.models import User
 from sms_parser.models import SMSMessage
-from sms_parser.hybrid_parser import HybridParser
+from sms_parser.hybrid_parser import HybridSMSParser
 from sms_parser.transaction_creator import create_transaction_from_sms
 
 logger = logging.getLogger(__name__)
@@ -38,7 +38,7 @@ class Command(BaseCommand):
         total = qs.count()
         self.stdout.write(f'Found {total} failed SMS to reprocess (limit: {limit})')
 
-        parser = HybridParser()
+        parser = HybridSMSParser()
         created = 0
         still_failed = 0
 
