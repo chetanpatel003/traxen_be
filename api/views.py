@@ -180,6 +180,28 @@ class TransactionViewSet(viewsets.ModelViewSet):
                 note=f"Linked from transaction #{instance.id}",
             )
 
+    def _normalize_goal_alias(self, request):
+        """Back-compat: older/deployed mobile builds send ``goal`` while the API
+        field is ``goal_id``. Translate ``goal`` -> ``goal_id`` in the request
+        data so the existing goal_id path (serializer + ownership validation)
+        handles it. Idempotent and a no-op when ``goal`` is absent."""
+        data = request.data
+        if 'goal' in data and 'goal_id' not in data:
+            try:
+                data['goal_id'] = data['goal']
+                del data['goal']
+            except (TypeError, AttributeError):
+                # Immutable (e.g. QueryDict) — copy, mutate, and re-attach.
+                mutable = data.copy()
+                mutable['goal_id'] = mutable['goal']
+                del mutable['goal']
+                request._full_data = mutable
+
+    def create(self, request, *args, **kwargs):
+        # Back-compat: accept legacy ``goal`` field from deployed app builds.
+        self._normalize_goal_alias(request)
+        return super().create(request, *args, **kwargs)
+
     def perform_create(self, serializer):
         # Validate goal ownership before saving
         goal = serializer.validated_data.get('goal')
@@ -200,6 +222,8 @@ class TransactionViewSet(viewsets.ModelViewSet):
     
     def update(self, request, *args, **kwargs):
         """Override update to record learning when account/category changes"""
+        # Back-compat: older mobile builds send 'goal'; the API field is 'goal_id'.
+        self._normalize_goal_alias(request)
         import logging
         logger = logging.getLogger(__name__)
         
@@ -281,6 +305,8 @@ class TransactionViewSet(viewsets.ModelViewSet):
     
     def partial_update(self, request, *args, **kwargs):
         """Override partial_update to record learning"""
+        # Back-compat: older mobile builds send 'goal'; the API field is 'goal_id'.
+        self._normalize_goal_alias(request)
         instance = self.get_object()
         
         # SECURITY: Verify the transaction belongs to the user making the request
