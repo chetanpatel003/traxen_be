@@ -1,5 +1,6 @@
 from django.contrib import admin
 from account.models import Account, AccountType, UserProfile, Bank, UserBank, CheckIn
+from account.goal_models import Goal, GoalContribution
 
 
 class AccountAdmin(admin.ModelAdmin):
@@ -68,9 +69,46 @@ class CheckInAdmin(admin.ModelAdmin):
     date_hierarchy = 'date'
 
 
+class GoalContributionInline(admin.TabularInline):
+    model = GoalContribution
+    extra = 0
+    fields = ['transaction', 'amount', 'note', 'contribution_date']
+    readonly_fields = ['created_at']
+
+
+class GoalAdmin(admin.ModelAdmin):
+    list_display = [
+        'name', 'user', 'target_amount', 'current_amount',
+        'remaining', 'progress', 'status', 'created_at',
+    ]
+    list_filter = ['status', 'icon']
+    search_fields = ['name', 'user__username']
+    readonly_fields = ['created_at', 'updated_at']
+    date_hierarchy = 'created_at'
+    inlines = [GoalContributionInline]
+
+    @admin.display(description='Remaining')
+    def remaining(self, obj):
+        return obj.remaining_amount
+
+    @admin.display(description='Progress')
+    def progress(self, obj):
+        return f"{obj.progress_percentage:.0f}%"
+
+
+class GoalContributionAdmin(admin.ModelAdmin):
+    list_display = ['goal', 'transaction', 'amount', 'contribution_date', 'created_at']
+    list_filter = ['contribution_date']
+    search_fields = ['goal__name', 'goal__user__username', 'note']
+    readonly_fields = ['created_at']
+    date_hierarchy = 'contribution_date'
+
+
 admin.site.register(Account, AccountAdmin)
 admin.site.register(AccountType, AccountTypeAdmin)
 admin.site.register(UserProfile, UserProfileAdmin)
 admin.site.register(Bank, BankAdmin)
 admin.site.register(UserBank, UserBankAdmin)
 admin.site.register(CheckIn, CheckInAdmin)
+admin.site.register(Goal, GoalAdmin)
+admin.site.register(GoalContribution, GoalContributionAdmin)
