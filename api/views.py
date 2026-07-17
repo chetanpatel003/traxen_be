@@ -123,7 +123,38 @@ class TransactionViewSet(viewsets.ModelViewSet):
         new_goal_id = new_goal.id if new_goal else None
 
         if old_goal_id == new_goal_id:
-            return  # Nothing changed
+            # The goal link itself did not change. But the transaction's amount
+            # may have been edited — if so the existing contribution and the
+            # goal's running total are now stale and must be reconciled, or the
+            # goal's remaining amount would never move on an amount edit.
+            if new_goal_id is None:
+                return  # Not linked to any goal — nothing to reconcile.
+
+            contribution = GoalContribution.objects.filter(
+                transaction=instance, goal_id=new_goal_id
+            ).first()
+            if contribution is None:
+                # Linked to a goal but missing its contribution row (e.g. legacy
+                # data). Create it so the goal reflects this transaction.
+                GoalContribution.objects.create(
+                    goal=new_goal,
+                    transaction=instance,
+                    amount=instance.amount,
+                    note=f"Linked from transaction #{instance.id}",
+                )
+                return
+
+            if contribution.amount != instance.amount:
+                delta = instance.amount - contribution.amount
+                new_goal.refresh_from_db()
+                new_goal.current_amount = max(
+                    Decimal('0.00'),
+                    new_goal.current_amount + delta,
+                )
+                new_goal.save(update_fields=['current_amount', 'updated_at'])
+                contribution.amount = instance.amount
+                contribution.save(update_fields=['amount'])
+            return
 
         # Remove contribution tied to this transaction on the old goal
         if old_goal_id is not None:
