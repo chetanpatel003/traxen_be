@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.db import models
 from django.contrib.auth.models import User
 from account.models import Account
@@ -200,6 +202,16 @@ class Transaction(models.Model):
         related_name='transactions',
         help_text="Goal this transaction contributes to"
     )
+    budget_item = models.ForeignKey(
+        'transaction.BudgetItem',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='transactions',
+        help_text="Budget item this expense was explicitly logged against (audit "
+                  "link). Budget 'spent' is still derived from category + period so "
+                  "SMS-parsed transactions count automatically."
+    )
 
     # Additional metadata
     is_auto = models.BooleanField(default=False)  # True if automatically created
@@ -247,11 +259,19 @@ class Tag(models.Model):
 
 class Budget(models.Model):
     """
-    A spending budget for a user, optionally scoped to a single category.
-    Used by the analytics Financial Health Score (budget adherence component)
-    and available for budget-vs-actual reporting.
+    A spending PLAN for a user over a weekly/monthly period.
 
-    A budget with category=None is an overall (all-categories) spending cap.
+    Two shapes coexist on the same table:
+      * A named multi-item plan (``name`` set, ``category=None``, ``amount`` = the
+        sum of its :class:`BudgetItem` planned amounts). This is what the mobile
+        Budget feature creates.
+      * A legacy single-category cap (``category`` set, ``amount`` = the cap). Still
+        supported for the analytics Financial Health Score.
+
+    In BOTH shapes ``amount`` is the period's total planned spend, so the analytics
+    budget-adherence component treats a plan as an overall cap without changes.
+    Actual spend / remaining / % / status are DERIVED live (see ``budget_utils``),
+    never stored, so SMS-parsed transactions update progress automatically.
     """
     PERIOD_CHOICES = (
         ('weekly', 'Weekly'),
@@ -260,23 +280,43 @@ class Budget(models.Model):
     )
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='budgets')
+    name = models.CharField(
+        max_length=200, blank=True, default='',
+        help_text="Display name of the plan, e.g. 'August Monthly Budget'."
+    )
+    currency = models.CharField(max_length=3, default='INR')
     category = models.ForeignKey(
         Category,
         on_delete=models.PROTECT,
         related_name='budgets',
         null=True,
         blank=True,
-        help_text="Category this budget applies to. Null means an overall spending budget."
+        help_text="Legacy single-category scope. Null for multi-item plans (the "
+                  "categories live on the BudgetItems)."
     )
     amount = models.DecimalField(
         max_digits=12,
         decimal_places=2,
-        help_text="Budget limit for the period (INR, 2 decimal places)."
+        help_text="Total planned spend for the period (INR). For plans this is the "
+                  "sum of item planned amounts, kept in sync on save."
     )
     period = models.CharField(max_length=10, choices=PERIOD_CHOICES, default='monthly')
     start_date = models.DateField(help_text="Date this budget takes effect.")
     end_date = models.DateField(null=True, blank=True, help_text="Null means open-ended.")
     is_active = models.BooleanField(default=True)
+    is_recurring = models.BooleanField(
+        default=False,
+        help_text="If true, the plan is intended to regenerate for the next period "
+                  "on completion (copy items, reset spend)."
+    )
+    carry_over_enabled = models.BooleanField(
+        default=False,
+        help_text="Weekly plans: carry unspent funds into the next period."
+    )
+    carried_over_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, default=Decimal('0.00'),
+        help_text="Amount carried in from the previous period (weekly carry-over)."
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -286,11 +326,76 @@ class Budget(models.Model):
         ordering = ['-created_at']
         indexes = [
             models.Index(fields=['user', 'category', 'is_active']),
+            models.Index(fields=['user', 'is_active', 'start_date']),
         ]
 
     def __str__(self):
-        scope = self.category.name if self.category else 'Overall'
-        return f"{self.user.username} · {scope} · ₹{self.amount}/{self.period}"
+        label = self.name or (self.category.name if self.category else 'Overall')
+        return f"{self.user.username} · {label} · ₹{self.amount}/{self.period}"
+
+    def recompute_amount(self):
+        """Set ``amount`` to the sum of item planned amounts (for multi-item plans)."""
+        total = self.items.aggregate(t=models.Sum('planned_amount'))['t']
+        if total is not None:
+            self.amount = total.quantize(Decimal('0.01'))
+            self.save(update_fields=['amount', 'updated_at'])
+        return self.amount
+
+
+class BudgetItem(models.Model):
+    """
+    A single planned line inside a :class:`Budget` (e.g. 'Rent ₹20,000').
+
+    Spend against an item is DERIVED from transactions (by category within the
+    budget's period), so it stays correct as transactions are added/edited without
+    a duplicated stored total.
+    """
+    RECURRENCE_CHOICES = (
+        ('none', "Doesn't repeat"),
+        ('weekly', 'Weekly'),
+        ('monthly', 'Monthly'),
+        ('yearly', 'Yearly'),
+    )
+
+    budget = models.ForeignKey(Budget, on_delete=models.CASCADE, related_name='items')
+    category = models.ForeignKey(
+        Category,
+        on_delete=models.PROTECT,
+        related_name='budget_items',
+        null=True,
+        blank=True,
+        help_text="Category this line tracks. Spend is summed from transactions in "
+                  "this category within the budget period."
+    )
+    name = models.CharField(
+        max_length=200,
+        help_text="Display label, e.g. 'WiFi & Phone Bill'. Defaults to the category name."
+    )
+    icon = models.CharField(max_length=10, blank=True, default='')
+    planned_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    due_date = models.DateField(null=True, blank=True, help_text="Optional, useful for fixed bills.")
+    is_recurring = models.BooleanField(default=False)
+    recurrence = models.CharField(max_length=10, choices=RECURRENCE_CHOICES, default='none')
+    is_fixed = models.BooleanField(
+        default=False,
+        help_text="Fixed (rent/EMI/bills) vs flexible (groceries/eating out). For "
+                  "insights/analytics; not user-facing in V1."
+    )
+    notes = models.TextField(blank=True)
+    sort_order = models.IntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Budget Item'
+        verbose_name_plural = 'Budget Items'
+        ordering = ['sort_order', 'id']
+        indexes = [
+            models.Index(fields=['budget', 'category']),
+        ]
+
+    def __str__(self):
+        return f"{self.name} · ₹{self.planned_amount}"
 
 
 class MerchantAlias(models.Model):

@@ -4,7 +4,7 @@ from django.contrib.auth.models import User
 from rest_framework import serializers
 from account.models import Account, AccountType
 from account.goal_models import Goal
-from transaction.models import Transaction, Category, Tag, Budget
+from transaction.models import Transaction, Category, Tag, Budget, BudgetItem
 
 
 class AccountTypeSerializer(serializers.ModelSerializer):
@@ -119,7 +119,9 @@ class TransactionSerializer(serializers.ModelSerializer):
         return instance
 
 
-class BudgetSerializer(serializers.ModelSerializer):
+class BudgetItemSerializer(serializers.ModelSerializer):
+    """A planned line inside a budget. Derived fields (spent/remaining/%/status) are
+    injected by the parent BudgetSerializer so they're computed once per budget."""
     category = CategorySerializer(read_only=True)
     category_id = serializers.PrimaryKeyRelatedField(
         queryset=Category.objects.all(),
@@ -130,20 +132,124 @@ class BudgetSerializer(serializers.ModelSerializer):
     )
 
     class Meta:
+        model = BudgetItem
+        fields = [
+            'id', 'category', 'category_id', 'name', 'icon', 'planned_amount',
+            'due_date', 'is_recurring', 'recurrence', 'is_fixed', 'notes', 'sort_order',
+        ]
+        read_only_fields = ['id']
+
+    def validate_planned_amount(self, value):
+        value = abs(value).quantize(Decimal('0.01'))
+        if value <= 0:
+            raise serializers.ValidationError("Planned amount must be greater than zero.")
+        return value
+
+
+class BudgetSerializer(serializers.ModelSerializer):
+    """A budget PLAN with nested items. Spend/remaining/%/status/days are derived
+    live in ``to_representation`` (see transaction.budget_utils)."""
+    items = BudgetItemSerializer(many=True, required=False)
+    category = CategorySerializer(read_only=True)
+    category_id = serializers.PrimaryKeyRelatedField(
+        queryset=Category.objects.all(),
+        source='category',
+        write_only=True,
+        required=False,
+        allow_null=True,
+    )
+    amount = serializers.DecimalField(
+        max_digits=12, decimal_places=2, required=False,
+        help_text="Optional — defaults to the sum of item planned amounts.",
+    )
+
+    class Meta:
         model = Budget
         fields = [
-            'id', 'category', 'category_id', 'amount', 'period',
-            'start_date', 'end_date', 'is_active', 'created_at', 'updated_at',
+            'id', 'name', 'currency', 'category', 'category_id', 'amount', 'period',
+            'start_date', 'end_date', 'is_active', 'is_recurring',
+            'carry_over_enabled', 'carried_over_amount', 'items',
+            'created_at', 'updated_at',
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
 
     def validate_amount(self, value):
-        value = abs(value)
-        return value.quantize(Decimal('0.01'))
+        if value is None:
+            return value
+        return abs(value).quantize(Decimal('0.01'))
+
+    def _sync_items(self, budget, items_data):
+        for idx, item in enumerate(items_data):
+            cat = item.get('category')
+            BudgetItem.objects.create(
+                budget=budget,
+                category=cat,
+                name=item.get('name') or (cat.name if cat else 'Item'),
+                icon=item.get('icon', ''),
+                planned_amount=item['planned_amount'],
+                due_date=item.get('due_date'),
+                is_recurring=item.get('is_recurring', False),
+                recurrence=item.get('recurrence', 'none'),
+                is_fixed=item.get('is_fixed', False),
+                notes=item.get('notes', ''),
+                sort_order=item.get('sort_order', idx),
+            )
 
     def create(self, validated_data):
+        from transaction.budget_utils import default_end_date
+        items_data = validated_data.pop('items', [])
         validated_data['user'] = self.context['request'].user
-        return super().create(validated_data)
+        if not validated_data.get('end_date'):
+            validated_data['end_date'] = default_end_date(
+                validated_data.get('period', 'monthly'), validated_data['start_date']
+            )
+        if not validated_data.get('amount'):
+            validated_data['amount'] = sum(
+                (i['planned_amount'] for i in items_data), Decimal('0')
+            ).quantize(Decimal('0.01'))
+        budget = Budget.objects.create(**validated_data)
+        self._sync_items(budget, items_data)
+        budget.recompute_amount()
+        return budget
+
+    def update(self, instance, validated_data):
+        items_data = validated_data.pop('items', None)
+        for attr, val in validated_data.items():
+            setattr(instance, attr, val)
+        instance.save()
+        if items_data is not None:
+            instance.items.all().delete()
+            self._sync_items(instance, items_data)
+            instance.recompute_amount()
+        return instance
+
+    def to_representation(self, instance):
+        from transaction.budget_utils import compute_progress
+        rep = super().to_representation(instance)
+        progress = compute_progress(instance)
+        for key in ('total_planned', 'total_spent', 'remaining', 'over_amount',
+                    'available_amount'):
+            rep[key] = str(progress[key])
+        rep['percentage_used'] = progress['percentage_used']
+        rep['status'] = progress['status']
+        rep['status_label'] = progress['status_label']
+        rep['days_left'] = progress['days_left']
+        rep['days_total'] = progress['days_total']
+        # end_date is guaranteed resolved (defaulted) even if the column was null
+        rep['start_date'] = progress['start_date']
+        rep['end_date'] = progress['end_date']
+        pmap = progress['items_by_id']
+        for item_rep in rep.get('items', []):
+            p = pmap.get(item_rep['id'])
+            if not p:
+                continue
+            item_rep['spent'] = str(p['spent'])
+            item_rep['remaining'] = str(p['remaining'])
+            item_rep['over_amount'] = str(p['over_amount'])
+            item_rep['percentage_used'] = p['percentage_used']
+            item_rep['status'] = p['status']
+            item_rep['status_label'] = p['status_label']
+        return rep
 
 
 class DashboardSerializer(serializers.Serializer):

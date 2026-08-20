@@ -1,6 +1,6 @@
 from rest_framework import viewsets, status
 from rest_framework.pagination import PageNumberPagination
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -12,7 +12,7 @@ from decimal import Decimal, InvalidOperation
 
 from account.models import Account, AccountType
 from account.goal_models import Goal, GoalContribution
-from transaction.models import Transaction, Category, Tag, Merchant, MerchantCategoryMap, Budget
+from transaction.models import Transaction, Category, Tag, Merchant, MerchantCategoryMap, Budget, BudgetItem
 from account.account_discovery import AccountLearningSystem
 from .serializers import (
     AccountSerializer, AccountTypeSerializer, TransactionSerializer,
@@ -49,9 +49,94 @@ class BudgetViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        if self.request.user and self.request.user.is_authenticated:
-            return Budget.objects.filter(user=self.request.user).select_related('category')
-        return Budget.objects.none()
+        user = self.request.user
+        if not (user and user.is_authenticated):
+            return Budget.objects.none()
+        qs = (
+            Budget.objects.filter(user=user)
+            .select_related('category')
+            .prefetch_related('items__category')
+        )
+        status_param = (self.request.query_params.get('status') or '').lower()
+        today = timezone.now().date()
+        if status_param == 'active':
+            qs = qs.filter(is_active=True).filter(
+                Q(end_date__gte=today) | Q(end_date__isnull=True)
+            )
+        elif status_param == 'completed':
+            qs = qs.filter(Q(is_active=False) | Q(end_date__lt=today))
+        return qs
+
+    @action(detail=True, methods=['post'])
+    def add_expense(self, request, pk=None):
+        """
+        Log a real expense against this budget (spec §20). Creates a normal
+        expense ``Transaction`` (so it flows into analytics/history) tagged to the
+        matching budget item, then returns the refreshed budget with derived totals.
+
+        Body: { category_id, amount, date?, notes?, budget_item_id? }
+        No account is attached (manual budget entry), so no balance mutation.
+        """
+        budget = self.get_object()
+
+        # amount
+        try:
+            amount = Decimal(str(request.data.get('amount'))).quantize(Decimal('0.01'))
+        except (InvalidOperation, TypeError):
+            return Response({'error': 'A valid amount is required.', 'code': 'INVALID_AMOUNT'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if amount <= 0:
+            return Response({'error': 'Amount must be greater than zero.', 'code': 'INVALID_AMOUNT'},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        # category (required) — must be usable by this user
+        category = None
+        cat_id = request.data.get('category_id')
+        if cat_id is not None:
+            category = Category.objects.filter(
+                Q(id=cat_id) & (Q(user=request.user) | Q(user__isnull=True))
+            ).first()
+        if category is None:
+            return Response({'error': 'A valid category_id is required.', 'code': 'INVALID_CATEGORY'},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        # explicit item link, else resolve by category within this budget (audit trail)
+        budget_item = None
+        item_id = request.data.get('budget_item_id')
+        if item_id is not None:
+            budget_item = budget.items.filter(id=item_id).first()
+        if budget_item is None:
+            budget_item = budget.items.filter(category=category).first()
+
+        # date -> aware datetime (default: now)
+        when = timezone.now()
+        raw_date = request.data.get('date')
+        if raw_date:
+            parsed = None
+            for fmt in ('%Y-%m-%dT%H:%M:%S', '%Y-%m-%d'):
+                try:
+                    parsed = datetime.strptime(str(raw_date)[:len(fmt) if 'T' not in fmt else 19], fmt)
+                    break
+                except ValueError:
+                    continue
+            if parsed is not None:
+                when = timezone.make_aware(parsed) if timezone.is_naive(parsed) else parsed
+
+        txn = Transaction.objects.create(
+            user=request.user,
+            account=None,
+            category=category,
+            transaction_type='expense',
+            amount=amount,
+            description=request.data.get('notes', '') or '',
+            date=when,
+            budget_item=budget_item,
+            need_or_want='need' if (budget_item and budget_item.is_fixed) else 'want',
+            is_auto=False,
+        )
+
+        data = BudgetSerializer(budget, context={'request': request}).data
+        return Response({'transaction_id': txn.id, 'budget': data}, status=status.HTTP_201_CREATED)
 
 
 class TransactionPagination(PageNumberPagination):
