@@ -412,11 +412,41 @@ class TransactionViewSet(viewsets.ModelViewSet):
         # Update MerchantCategoryMap if category changed
         self._update_merchant_category_mapping(instance, old_category)
 
+        # Auto-categorize from a user-typed description (the "quick edit from
+        # notification" flow sends description + need_or_want but no category).
+        self._auto_categorize_from_description(instance, request)
+
         # Sync GoalContribution if goal changed
         self._sync_goal_contribution(instance, old_goal=old_goal)
 
         return response
-    
+
+    def _auto_categorize_from_description(self, instance, request):
+        """When the request provides a ``description`` but no explicit category,
+        derive the category from the description (+ merchant) text. Respects an
+        explicit category choice in the same request; never fails the update."""
+        data = request.data
+        if 'description' not in data:
+            return
+        if 'category_id' in data or 'category' in data:
+            return
+        try:
+            from sms_parser.transaction_creator import categorize_from_text
+            parts = [
+                instance.description or '',
+                instance.merchant_raw or '',
+                instance.merchant.display_name if instance.merchant else '',
+            ]
+            cat = categorize_from_text(
+                ' '.join(p for p in parts if p),
+                is_expense=(instance.transaction_type == 'expense'),
+            )
+            if cat and cat.id != instance.category_id:
+                instance.category = cat
+                instance.save(update_fields=['category', 'updated_at'])
+        except Exception:
+            pass  # categorization is best-effort — never break the update
+
     def partial_update(self, request, *args, **kwargs):
         """Override partial_update to record learning"""
         # Back-compat: older mobile builds send 'goal'; the API field is 'goal_id'.

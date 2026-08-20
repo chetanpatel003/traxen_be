@@ -94,6 +94,46 @@ def find_account_by_hint(user, account_hint: str, sender: str, message: str = ''
     return account
 
 
+# Keyword -> (canonical category name, icon). First match wins. Shared source of
+# truth for keyword categorization from merchant/description text.
+CATEGORY_KEYWORDS = [
+    (['swiggy', 'zomato', 'restaurant', 'cafe', 'coffee', 'food', 'dominos', 'pizza',
+      'mcdonald', 'kfc', 'subway', 'dinner', 'lunch', 'breakfast', 'snack', 'grocery',
+      'groceries', 'bigbasket', 'blinkit', 'zepto', 'dmart'], 'Food & Dining', '🍽️'),
+    (['uber', 'ola', 'rapido', 'fuel', 'petrol', 'diesel', 'metro', 'bus', 'taxi',
+      'cab', 'auto', 'ride', 'flight', 'train', 'irctc', 'toll', 'parking'], 'Transportation', '🚗'),
+    (['amazon', 'flipkart', 'myntra', 'ajio', 'shopping', 'mall', 'store', 'clothes',
+      'shoes', 'nykaa', 'meesho'], 'Shopping', '🛍️'),
+    (['electricity', 'water', 'gas', 'internet', 'broadband', 'wifi', 'mobile',
+      'recharge', 'bill', 'utility', 'rent', 'airtel', 'jio', 'vodafone', 'dth'], 'Bills & Utilities', '💡'),
+    (['netflix', 'prime', 'hotstar', 'spotify', 'movie', 'cinema', 'theatre', 'game',
+      'gaming', 'entertainment', 'bookmyshow', 'pvr'], 'Entertainment', '🎬'),
+    (['hospital', 'clinic', 'doctor', 'pharmacy', 'medicine', 'medical', 'health',
+      'gym', 'fitness', 'apollo', 'pharmeasy'], 'Healthcare', '🏥'),
+    (['groww', 'zerodha', 'upstox', 'mutual', 'sip', 'stock', 'investment', 'trading',
+      'nps', 'ppf'], 'Investment', '📈'),
+    (['school', 'college', 'course', 'tuition', 'udemy', 'coursera', 'education', 'exam'], 'Education', '📚'),
+]
+
+
+def categorize_from_text(text: str, is_expense: bool = True) -> Optional[Category]:
+    """
+    Derive a Category from free text (a description and/or merchant) via keyword
+    matching. Returns None when nothing matches, so the caller keeps the existing
+    category. Unlike get_or_create_category(), this creates NO MerchantCategoryMap
+    rows, so it is safe to run on arbitrary user-typed descriptions.
+    """
+    if not text:
+        return None
+    lowered = text.lower()
+    for words, name, icon in CATEGORY_KEYWORDS:
+        if any(word in lowered for word in words):
+            return Category.objects.get_or_create(
+                name=name, is_expense=True, defaults={'icon': icon}
+            )[0]
+    return None
+
+
 def get_or_create_category(transaction_type: str, merchant: str = None, category_name: str = None, user=None) -> Category:
     """
     Get or create appropriate category based on transaction details.
