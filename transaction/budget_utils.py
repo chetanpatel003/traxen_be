@@ -114,28 +114,61 @@ def compute_progress(budget, now=None):
     )
     spent_by_cat = {r['category_id']: (r['t'] or ZERO) for r in rows}
 
+    # Multiple allocations may share a category (e.g. several EMIs). Spend is tracked
+    # at the CATEGORY level (counted once), then distributed across that category's
+    # allocations in proportion to their planned amounts — so per-item numbers stay
+    # sensible AND the budget total never double-counts a category's spend.
+    from collections import defaultdict
+    cat_allocated = defaultdict(lambda: ZERO)
+    for it in items:
+        if it.category_id:
+            cat_allocated[it.category_id] += (it.planned_amount or ZERO)
+
     items_by_id = {}
     total_planned = ZERO
-    total_spent = ZERO
     for it in items:
         planned = it.planned_amount or ZERO
-        spent = spent_by_cat.get(it.category_id, ZERO) if it.category_id else ZERO
         total_planned += planned
-        total_spent += spent
-        remaining = planned - spent
+        cat_alloc = cat_allocated.get(it.category_id, ZERO)
+        cat_spent = spent_by_cat.get(it.category_id, ZERO) if it.category_id else ZERO
+        item_spent = (cat_spent * planned / cat_alloc) if cat_alloc > 0 else ZERO
+        st = _item_status(item_spent, planned)
         items_by_id[it.id] = {
             'category_id': it.category_id,
-            'spent': _q(spent),
-            'remaining': _q(remaining),
-            'over_amount': _q(max(ZERO, spent - planned)),
-            'percentage_used': _pct(spent, planned),
-            'status': _item_status(spent, planned),
-            'status_label': STATUS_LABELS[_item_status(spent, planned)],
+            'spent': _q(item_spent),
+            'remaining': _q(planned - item_spent),
+            'over_amount': _q(max(ZERO, item_spent - planned)),
+            'percentage_used': _pct(item_spent, planned),
+            'status': st,
+            'status_label': STATUS_LABELS[st],
         }
 
-    # Fall back to the stored plan total when there are no items (legacy single-cap).
+    # Category-level rollup (allocations sharing a category summed; spend counted once).
+    by_category = {}
+    for cat_id, alloc in cat_allocated.items():
+        spent = spent_by_cat.get(cat_id, ZERO)
+        st = _item_status(spent, alloc)
+        by_category[cat_id] = {
+            'category_id': cat_id,
+            'allocated': _q(alloc),
+            'spent': _q(spent),
+            'remaining': _q(alloc - spent),
+            'over_amount': _q(max(ZERO, spent - alloc)),
+            'percentage_used': _pct(spent, alloc),
+            'status': st,
+            'status_label': STATUS_LABELS[st],
+        }
+
+    # Total spend = each distinct budgeted category's spend, counted once.
+    total_spent = sum((spent_by_cat.get(cat_id, ZERO) for cat_id in cat_allocated), ZERO)
+
+    # Legacy budgets with no allocations (single-category cap or overall plan).
     if not items:
         total_planned = budget.amount or ZERO
+        total_spent = (
+            spent_by_cat.get(budget.category_id, ZERO) if budget.category_id
+            else sum(spent_by_cat.values(), ZERO)
+        )
 
     remaining = total_planned - total_spent
     status = _budget_status(total_spent, total_planned, now, start_dt, end_dt)
@@ -162,4 +195,5 @@ def compute_progress(budget, now=None):
         'start_date': start_date.isoformat(),
         'end_date': end_date.isoformat(),
         'items_by_id': items_by_id,
+        'by_category': by_category,
     }

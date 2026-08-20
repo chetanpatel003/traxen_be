@@ -98,6 +98,31 @@ class BudgetProgressTest(TestCase):
         p = compute_progress(self.budget, now=AUG_20)
         self.assertEqual(p['items_by_id'][self.groc_item.id]['spent'], Decimal('4000.00'))
 
+    def test_multiple_allocations_same_category_no_double_count(self):
+        # Two EMI allocations sharing one category (e.g. personal loan + car loan)
+        emi = Category.objects.create(name='EMI')
+        b = Budget.objects.create(
+            user=self.user, name='EMIs', amount=Decimal('20500.00'),
+            period='monthly', start_date=date(2026, 8, 1), end_date=date(2026, 8, 31))
+        i1 = BudgetItem.objects.create(budget=b, category=emi, name='Personal loan',
+                                       planned_amount=Decimal('12000.00'), sort_order=0)
+        i2 = BudgetItem.objects.create(budget=b, category=emi, name='Car loan',
+                                       planned_amount=Decimal('8500.00'), sort_order=1)
+        # one 5000 EMI expense — must be counted ONCE, not once per allocation
+        Transaction.objects.create(
+            user=self.user, category=emi, transaction_type='expense',
+            amount=Decimal('5000.00'), date=timezone.make_aware(datetime(2026, 8, 3, 12, 0)))
+        p = compute_progress(b, now=AUG_20)
+        self.assertEqual(p['total_spent'], Decimal('5000.00'))          # not 10000
+        self.assertEqual(p['total_planned'], Decimal('20500.00'))
+        # category rollup aggregates both allocations, spend once
+        self.assertEqual(p['by_category'][emi.id]['allocated'], Decimal('20500.00'))
+        self.assertEqual(p['by_category'][emi.id]['spent'], Decimal('5000.00'))
+        # per-item spend distributed proportionally, summing back to the category spend
+        s1 = p['items_by_id'][i1.id]['spent']
+        s2 = p['items_by_id'][i2.id]['spent']
+        self.assertEqual(s1 + s2, Decimal('5000.00'))
+
     def test_zero_planned_no_division_error(self):
         empty = Budget.objects.create(
             user=self.user, name='Empty', amount=Decimal('0.00'),
