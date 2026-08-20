@@ -1,18 +1,22 @@
 from rest_framework import viewsets, status
-from rest_framework.decorators import api_view
+from rest_framework.pagination import PageNumberPagination
+from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from django.db.models import Sum
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from django.db.models import Sum, Q
+from django.db.models.deletion import ProtectedError
+from django.utils import timezone
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from account.models import Account, AccountType
 from account.goal_models import Goal, GoalContribution
-from transaction.models import Transaction, Category, Tag, Merchant, MerchantCategoryMap
+from transaction.models import Transaction, Category, Tag, Merchant, MerchantCategoryMap, Budget
 from account.account_discovery import AccountLearningSystem
 from .serializers import (
     AccountSerializer, AccountTypeSerializer, TransactionSerializer,
-    CategorySerializer, TagSerializer, DashboardSerializer
+    CategorySerializer, TagSerializer, DashboardSerializer, BudgetSerializer
 )
 
 
@@ -33,11 +37,36 @@ class AccountTypeViewSet(viewsets.ModelViewSet):
     serializer_class = AccountTypeSerializer
 
 
+class BudgetViewSet(viewsets.ModelViewSet):
+    """
+    CRUD for user spending budgets (used by the analytics health score).
+
+    list/create   -> GET/POST   /api/budgets/
+    retrieve/...  -> GET/PUT/PATCH/DELETE /api/budgets/<pk>/
+    """
+    queryset = Budget.objects.all()
+    serializer_class = BudgetSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        if self.request.user and self.request.user.is_authenticated:
+            return Budget.objects.filter(user=self.request.user).select_related('category')
+        return Budget.objects.none()
+
+
+class TransactionPagination(PageNumberPagination):
+    """Default 100/page, but the client can request more via ?page_size= (up to 2000)."""
+    page_size = 100
+    page_size_query_param = 'page_size'
+    max_page_size = 2000
+
+
 class TransactionViewSet(viewsets.ModelViewSet):
     queryset = Transaction.objects.all()
     serializer_class = TransactionSerializer
     permission_classes = [IsAuthenticated]  # Require authentication
-    
+    pagination_class = TransactionPagination
+
     def get_queryset(self):
         queryset = Transaction.objects.all().order_by('-date', '-created_at')
         
@@ -382,15 +411,86 @@ class TransactionViewSet(viewsets.ModelViewSet):
 
 
 class CategoryViewSet(viewsets.ModelViewSet):
+    # `queryset` is only used by the router to derive the basename; the real,
+    # user-scoped list comes from get_queryset() below.
     queryset = Category.objects.all()
     serializer_class = CategorySerializer
+    permission_classes = [IsAuthenticated]
     pagination_class = None  # Disable pagination for categories
+
+    def get_queryset(self):
+        # Every user sees the global/system categories (user IS NULL) plus their
+        # own private categories — never anyone else's.
+        return Category.objects.filter(
+            Q(user__isnull=True) | Q(user=self.request.user)
+        ).order_by('id')
+
+    def perform_create(self, serializer):
+        # A category a user creates belongs to that user only.
+        serializer.save(user=self.request.user)
+
+    def _assert_owned(self, instance):
+        # Users may only edit/delete their OWN categories — global categories and
+        # other users' categories are read-only to them.
+        if instance.user_id != self.request.user.id:
+            raise PermissionDenied('You can only modify categories you created.')
+
+    def perform_update(self, serializer):
+        self._assert_owned(serializer.instance)
+        serializer.save(user=self.request.user)
+
+    def perform_destroy(self, instance):
+        self._assert_owned(instance)
+        try:
+            instance.delete()
+        except ProtectedError:
+            raise ValidationError(
+                'This category is still used by one or more transactions and cannot be deleted.'
+            )
 
 
 class TagViewSet(viewsets.ModelViewSet):
     queryset = Tag.objects.all()
     serializer_class = TagSerializer
     pagination_class = None  # Disable pagination for tags
+
+
+@api_view(['GET', 'POST', 'PATCH'])
+@permission_classes([IsAuthenticated])
+def emergency_fund_view(request):
+    """
+    Get or set the authenticated user's emergency-fund target/current amounts.
+    These feed the Emergency Fund component of the analytics health score.
+
+    GET   -> current values
+    POST/PATCH body: {"emergency_fund_target": "150000.00", "emergency_fund_current": "95000.00"}
+    """
+    profile = getattr(request.user, 'profile', None)
+    if profile is None:
+        return Response({'error': 'Profile not found', 'code': 'NO_PROFILE'},
+                        status=status.HTTP_404_NOT_FOUND)
+
+    if request.method in ('POST', 'PATCH'):
+        try:
+            if 'emergency_fund_target' in request.data:
+                target = request.data.get('emergency_fund_target')
+                profile.emergency_fund_target = (
+                    None if target in (None, '') else Decimal(str(target)).quantize(Decimal('0.01'))
+                )
+            if 'emergency_fund_current' in request.data:
+                current = request.data.get('emergency_fund_current')
+                profile.emergency_fund_current = Decimal(str(current or 0)).quantize(Decimal('0.01'))
+        except (InvalidOperation, ValueError):
+            return Response({'error': 'Amounts must be valid numbers', 'code': 'INVALID_AMOUNT'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        profile.save(update_fields=['emergency_fund_target', 'emergency_fund_current', 'updated_at'])
+
+    return Response({
+        'emergency_fund_target': (
+            str(profile.emergency_fund_target) if profile.emergency_fund_target is not None else None
+        ),
+        'emergency_fund_current': str(profile.emergency_fund_current),
+    })
 
 
 @api_view(['GET'])
@@ -415,9 +515,8 @@ def dashboard_view(request):
         total=Sum('current_balance')
     )['total'] or Decimal('0.00')
     
-    # Get current month's start date
-    today = datetime.now()
-    month_start = datetime(today.year, today.month, 1)
+    # Get current month's start date (timezone-aware; USE_TZ is enabled)
+    month_start = timezone.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     
     # Get monthly income
     monthly_income = Transaction.objects.filter(

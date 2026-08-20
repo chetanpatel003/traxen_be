@@ -8,4 +8,6 @@ python-dotenv==1.0.0
 whitenoise==6.6.0
 dj-database-url==2.1.0
 twilio==8.10.0
+google-auth==2.29.0
+firebase-admin==6.5.0
 python-dateutil==2.9.0

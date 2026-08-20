@@ -4,7 +4,7 @@ from django.contrib.auth.models import User
 from rest_framework import serializers
 from account.models import Account, AccountType
 from account.goal_models import Goal
-from transaction.models import Transaction, Category, Tag
+from transaction.models import Transaction, Category, Tag, Budget
 
 
 class AccountTypeSerializer(serializers.ModelSerializer):
@@ -25,6 +25,8 @@ class CategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = Category
         fields = '__all__'
+        # `user` is assigned from the request in the view — never trusted from the client.
+        read_only_fields = ('user',)
 
 
 class TagSerializer(serializers.ModelSerializer):
@@ -41,6 +43,7 @@ class TransactionSerializer(serializers.ModelSerializer):
     )
     tag = TagSerializer(read_only=True, allow_null=True)
     account_name = serializers.CharField(source='account.name', read_only=True)
+    merchant_name = serializers.SerializerMethodField()
     goal_id = serializers.PrimaryKeyRelatedField(
         queryset=Goal.objects.all(),
         source='goal',
@@ -54,9 +57,16 @@ class TransactionSerializer(serializers.ModelSerializer):
         model = Transaction
         fields = [
             'id', 'user', 'account', 'account_name', 'category', 'category_id', 'tag',
-            'transaction_type', 'amount', 'description', 'merchant', 'merchant_raw', 'date',
-            'is_recurring', 'is_auto', 'need_or_want', 'goal_id', 'goal_name', 'created_at',
+            'transaction_type', 'amount', 'description', 'merchant', 'merchant_name',
+            'merchant_raw', 'date', 'is_recurring', 'is_auto', 'is_transfer', 'is_refund',
+            'need_or_want', 'goal_id', 'goal_name', 'splitwise_expense_id', 'created_at',
         ]
+
+    def get_merchant_name(self, obj):
+        """The clean, display-ready merchant name (never the PK or the description)."""
+        if obj.merchant:
+            return obj.merchant.display_name or obj.merchant.name
+        return obj.merchant_raw or ''
 
     def get_goal_name(self, obj):
         if obj.goal_id is not None:
@@ -107,6 +117,33 @@ class TransactionSerializer(serializers.ModelSerializer):
 
         instance.save()
         return instance
+
+
+class BudgetSerializer(serializers.ModelSerializer):
+    category = CategorySerializer(read_only=True)
+    category_id = serializers.PrimaryKeyRelatedField(
+        queryset=Category.objects.all(),
+        source='category',
+        write_only=True,
+        required=False,
+        allow_null=True,
+    )
+
+    class Meta:
+        model = Budget
+        fields = [
+            'id', 'category', 'category_id', 'amount', 'period',
+            'start_date', 'end_date', 'is_active', 'created_at', 'updated_at',
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def validate_amount(self, value):
+        value = abs(value)
+        return value.quantize(Decimal('0.01'))
+
+    def create(self, validated_data):
+        validated_data['user'] = self.context['request'].user
+        return super().create(validated_data)
 
 
 class DashboardSerializer(serializers.Serializer):

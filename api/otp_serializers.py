@@ -1,75 +1,49 @@
 """
-OTP Serializers for send, verify, and resend operations
+OTP Serializers for send, verify, and resend operations.
+
+Phone-only (email OTP was removed). Channels are limited to phone-based delivery.
 """
 from rest_framework import serializers
 import re
 
+E164 = re.compile(r'^\+[1-9]\d{1,14}$')
+
+
+def _validate_phone(phone_number):
+    phone_number = (phone_number or '').strip()
+    if not phone_number:
+        raise serializers.ValidationError({
+            "phone_number": "Phone number is required"
+        })
+    if not E164.match(phone_number):
+        raise serializers.ValidationError({
+            "phone_number": "Phone number must be in E.164 format (e.g., +919876543210)"
+        })
+    return phone_number
+
 
 class SendOTPSerializer(serializers.Serializer):
-    """Serializer for sending OTP"""
+    """Serializer for sending OTP (phone only)."""
     phone_number = serializers.CharField(
         max_length=20,
-        required=False,
-        allow_blank=True,
         help_text="Phone number in E.164 format (e.g., +919876543210)"
     )
-    email = serializers.EmailField(
-        required=False,
-        allow_blank=True,
-        help_text="Email address for OTP delivery"
-    )
     channel = serializers.ChoiceField(
-        choices=['sms', 'whatsapp', 'call', 'email'],
+        choices=['sms', 'whatsapp', 'call'],
         default='sms',
         help_text="Delivery channel for OTP"
     )
-    
+
     def validate(self, data):
-        """Validate that either phone_number or email is provided"""
-        phone_number = data.get('phone_number', '').strip()
-        email = data.get('email', '').strip()
-        channel = data.get('channel', 'sms')
-        
-        # At least one identifier must be provided
-        if not phone_number and not email:
-            raise serializers.ValidationError({
-                "error": "Either phone_number or email is required"
-            })
-        
-        # Validate phone number format if provided
-        if phone_number:
-            # E.164 format: +[country code][number]
-            if not re.match(r'^\+[1-9]\d{1,14}$', phone_number):
-                raise serializers.ValidationError({
-                    "phone_number": "Phone number must be in E.164 format (e.g., +919876543210)"
-                })
-        
-        # Validate channel compatibility
-        if channel == 'email' and not email:
-            raise serializers.ValidationError({
-                "channel": "Email address is required when channel is 'email'"
-            })
-        
-        if channel in ['sms', 'whatsapp', 'call'] and not phone_number:
-            raise serializers.ValidationError({
-                "channel": f"Phone number is required when channel is '{channel}'"
-            })
-        
+        data['phone_number'] = _validate_phone(data.get('phone_number'))
         return data
 
 
 class VerifyOTPSerializer(serializers.Serializer):
-    """Serializer for verifying OTP"""
+    """Serializer for verifying OTP (phone only)."""
     phone_number = serializers.CharField(
         max_length=20,
-        required=False,
-        allow_blank=True,
         help_text="Phone number in E.164 format"
-    )
-    email = serializers.EmailField(
-        required=False,
-        allow_blank=True,
-        help_text="Email address"
     )
     code = serializers.CharField(
         max_length=6,
@@ -86,82 +60,30 @@ class VerifyOTPSerializer(serializers.Serializer):
         allow_blank=True,
         help_text="Signup token for creating user account after OTP verification"
     )
-    
+
     def validate(self, data):
-        """Validate that either phone_number or email is provided"""
-        phone_number = data.get('phone_number', '').strip()
-        email = data.get('email', '').strip()
-        code = data.get('code', '').strip()
-        
-        # At least one identifier must be provided
-        if not phone_number and not email:
-            raise serializers.ValidationError({
-                "error": "Either phone_number or email is required"
-            })
-        
-        # Validate phone number format if provided
-        if phone_number:
-            if not re.match(r'^\+[1-9]\d{1,14}$', phone_number):
-                raise serializers.ValidationError({
-                    "phone_number": "Phone number must be in E.164 format (e.g., +919876543210)"
-                })
-        
-        # Validate code is numeric
+        data['phone_number'] = _validate_phone(data.get('phone_number'))
+        code = (data.get('code') or '').strip()
         if not code.isdigit():
             raise serializers.ValidationError({
                 "code": "OTP code must contain only digits"
             })
-        
+        data['code'] = code
         return data
 
 
 class ResendOTPSerializer(serializers.Serializer):
-    """Serializer for resending OTP"""
+    """Serializer for resending OTP (phone only)."""
     phone_number = serializers.CharField(
         max_length=20,
-        required=False,
-        allow_blank=True,
         help_text="Phone number in E.164 format"
     )
-    email = serializers.EmailField(
-        required=False,
-        allow_blank=True,
-        help_text="Email address"
-    )
     channel = serializers.ChoiceField(
-        choices=['sms', 'whatsapp', 'call', 'email'],
+        choices=['sms', 'whatsapp', 'call'],
         default='sms',
         help_text="Delivery channel for OTP"
     )
-    
+
     def validate(self, data):
-        """Validate that either phone_number or email is provided"""
-        phone_number = data.get('phone_number', '').strip()
-        email = data.get('email', '').strip()
-        channel = data.get('channel', 'sms')
-        
-        # At least one identifier must be provided
-        if not phone_number and not email:
-            raise serializers.ValidationError({
-                "error": "Either phone_number or email is required"
-            })
-        
-        # Validate phone number format if provided
-        if phone_number:
-            if not re.match(r'^\+[1-9]\d{1,14}$', phone_number):
-                raise serializers.ValidationError({
-                    "phone_number": "Phone number must be in E.164 format (e.g., +919876543210)"
-                })
-        
-        # Validate channel compatibility
-        if channel == 'email' and not email:
-            raise serializers.ValidationError({
-                "channel": "Email address is required when channel is 'email'"
-            })
-        
-        if channel in ['sms', 'whatsapp', 'call'] and not phone_number:
-            raise serializers.ValidationError({
-                "channel": f"Phone number is required when channel is '{channel}'"
-            })
-        
+        data['phone_number'] = _validate_phone(data.get('phone_number'))
         return data

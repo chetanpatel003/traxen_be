@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.db import models
 from django.contrib.auth.models import User
 from django.utils import timezone
@@ -32,6 +34,25 @@ class UserProfile(models.Model):
     email_verified = models.BooleanField(default=False)
     phone_verified = models.BooleanField(default=False)
     phone_verified_at = models.DateTimeField(null=True, blank=True, help_text="Timestamp when phone was verified via OTP")
+
+    # Authentication provider — how the user signs in.
+    auth_provider = models.CharField(
+        max_length=20, default='phone',
+        help_text="How the user authenticates: 'phone' (Twilio OTP) or 'google'",
+    )
+    google_sub = models.CharField(
+        max_length=255, null=True, blank=True, unique=True, db_index=True,
+        help_text="Google account subject id (stable, unique) for Google Sign-In users",
+    )
+    profile_picture = models.URLField(
+        blank=True, default='', help_text="Avatar URL (e.g. from the Google account)",
+    )
+
+    # Splitwise integration (OAuth2). We persist ONLY the connection credential here;
+    # all Splitwise data (friends/groups/expenses/balances) is fetched live per request.
+    splitwise_access_token = models.CharField(max_length=255, blank=True, default='')
+    splitwise_user_id = models.IntegerField(null=True, blank=True, help_text="The user's Splitwise account id")
+    splitwise_last_sync = models.DateTimeField(null=True, blank=True, help_text="Last time incoming Splitwise expenses were imported")
     
     # Profile Information
     date_of_birth = models.DateField(null=True, blank=True)
@@ -77,6 +98,21 @@ class UserProfile(models.Model):
         null=True,
         blank=True,
         help_text="When health score was last calculated"
+    )
+
+    # Emergency Fund (drives the Emergency Fund component of the health score)
+    emergency_fund_target = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="User's emergency-fund savings target (INR). Null means not configured."
+    )
+    emergency_fund_current = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        help_text="Amount currently set aside as emergency fund (INR)."
     )
     
     # SMS Sync Settings

@@ -1,0 +1,103 @@
+"""
+FCM push delivery via firebase-admin.
+
+PLACEHOLDER MODE: if firebase-admin isn't installed, or no credentials are
+configured (settings.FIREBASE_CREDENTIALS path / FIREBASE_CREDENTIALS_JSON),
+this logs the payload and returns without sending. That lets the whole
+notification pipeline run end-to-end in development without a real Firebase
+project — flip it on later by adding the service-account credentials.
+"""
+import json
+import logging
+
+from django.conf import settings
+
+logger = logging.getLogger(__name__)
+
+# Android notification channel used for transaction alerts (must match the app).
+DEFAULT_CHANNEL = 'transactions'
+
+_app = None
+_init_attempted = False
+
+
+def _get_app():
+    """Lazily initialise the Firebase Admin app. Returns None in placeholder mode."""
+    global _app, _init_attempted
+    if _init_attempted:
+        return _app
+    _init_attempted = True
+
+    try:
+        import firebase_admin
+        from firebase_admin import credentials
+    except ImportError:
+        logger.warning("firebase-admin not installed — push notifications run in PLACEHOLDER mode.")
+        return None
+
+    cred_json = getattr(settings, 'FIREBASE_CREDENTIALS_JSON', '') or ''
+    cred_path = getattr(settings, 'FIREBASE_CREDENTIALS', '') or ''
+    try:
+        if cred_json:
+            cred = credentials.Certificate(json.loads(cred_json))
+        elif cred_path:
+            cred = credentials.Certificate(cred_path)
+        else:
+            logger.warning("FIREBASE_CREDENTIALS not configured — push notifications run in PLACEHOLDER mode.")
+            return None
+        _app = firebase_admin.initialize_app(cred)
+        logger.info("Firebase Admin initialised for push notifications.")
+    except Exception as e:
+        logger.error(f"Firebase init failed ({e}); running in PLACEHOLDER mode.")
+        _app = None
+    return _app
+
+
+def send_to_tokens(tokens, title, body, data=None, channel=DEFAULT_CHANNEL):
+    """
+    Send a data+notification push to a list of FCM tokens.
+
+    Returns (success_count, failure_count, invalid_tokens). In placeholder mode
+    returns (0, 0, []) after logging the payload.
+
+    The `data` dict is delivered to the client so it can deep-link / render
+    inline actions (e.g. edit-transaction). All values are coerced to strings
+    because FCM data payloads are string-only.
+    """
+    tokens = [t for t in (tokens or []) if t]
+    data = {k: str(v) for k, v in (data or {}).items()}
+
+    app = _get_app()
+    if app is None or not tokens:
+        logger.info(f"[PUSH PLACEHOLDER] title={title!r} body={body!r} data={data} tokens={len(tokens)}")
+        return 0, 0, []
+
+    from firebase_admin import messaging
+
+    message = messaging.MulticastMessage(
+        tokens=tokens,
+        notification=messaging.Notification(title=title, body=body),
+        data=data,
+        android=messaging.AndroidConfig(
+            priority='high',
+            notification=messaging.AndroidNotification(
+                channel_id=channel,
+                # Lets the app open the right screen when the notification is tapped.
+                click_action='OPEN_TRANSACTION',
+            ),
+        ),
+    )
+
+    try:
+        resp = messaging.send_each_for_multicast(message)
+    except Exception as e:
+        logger.error(f"FCM multicast send failed: {e}")
+        return 0, len(tokens), []
+
+    invalid = []
+    for idx, r in enumerate(resp.responses):
+        if not r.success:
+            err = str(getattr(r.exception, 'code', '') or r.exception)
+            if 'not-registered' in err or 'invalid-registration-token' in err or 'invalid-argument' in err:
+                invalid.append(tokens[idx])
+    return resp.success_count, resp.failure_count, invalid

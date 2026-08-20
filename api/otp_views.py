@@ -196,48 +196,27 @@ def verify_otp_view(request):
                         status=status.HTTP_400_BAD_REQUEST
                     )
             else:
-                # Login flow - find existing user
-                if phone_number:
-                    try:
-                        profile = UserProfile.objects.get(phone_number=phone_number)
-                        user = profile.user
-                        
-                        # Update phone verification status
-                        if not profile.phone_verified:
-                            profile.phone_verified = True
-                            profile.phone_verified_at = timezone.now()
-                            profile.save()
-                            logger.info(f"Phone verified for existing user {user.id}")
-                    except UserProfile.DoesNotExist:
-                        logger.warning(f"No user found with phone number {phone_number}")
-                        return Response(
-                            {
-                                'success': False,
-                                'message': 'No account found with this phone number. Please sign up first.',
-                                'error_code': 'USER_NOT_FOUND'
-                            },
-                            status=status.HTTP_404_NOT_FOUND
-                        )
-                elif email:
-                    try:
-                        user = User.objects.get(email=email)
-                        
-                        # Update email verification status
-                        profile = user.profile
-                        if not profile.email_verified:
-                            profile.email_verified = True
-                            profile.save()
-                            logger.info(f"Email verified for existing user {user.id}")
-                    except User.DoesNotExist:
-                        logger.warning(f"No user found with email {email}")
-                        return Response(
-                            {
-                                'success': False,
-                                'message': 'No account found with this email. Please sign up first.',
-                                'error_code': 'USER_NOT_FOUND'
-                            },
-                            status=status.HTTP_404_NOT_FOUND
-                        )
+                # Login flow - find existing user by phone (phone is the only OTP method)
+                try:
+                    profile = UserProfile.objects.get(phone_number=phone_number)
+                    user = profile.user
+
+                    # Update phone verification status
+                    if not profile.phone_verified:
+                        profile.phone_verified = True
+                        profile.phone_verified_at = timezone.now()
+                        profile.save()
+                        logger.info(f"Phone verified for existing user {user.id}")
+                except UserProfile.DoesNotExist:
+                    logger.warning(f"No user found with phone number {phone_number}")
+                    return Response(
+                        {
+                            'success': False,
+                            'message': 'No account found with this phone number. Please sign up first.',
+                            'error_code': 'USER_NOT_FOUND'
+                        },
+                        status=status.HTTP_404_NOT_FOUND
+                    )
             
             # Generate JWT authentication tokens
             auth_token = generate_token(user)

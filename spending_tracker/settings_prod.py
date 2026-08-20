@@ -121,11 +121,15 @@ LOGGING = {
     },
 }
 
-# Cache Configuration (optional - for production performance)
+# Cache Configuration — shared across gunicorn workers via the database.
+# LocMemCache is per-process, so with multiple workers a value written on one
+# worker (e.g. an OTP code, cached signup data, a rate-limit counter) is invisible
+# to the worker that handles the next request. DatabaseCache uses the existing
+# Postgres DB so all workers share one cache. Requires: manage.py createcachetable.
 if not DEBUG:
     CACHES = {
         'default': {
-            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
-            'LOCATION': 'unique-snowflake',
+            'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
+            'LOCATION': 'traxen_cache_table',
         }
     }

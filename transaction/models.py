@@ -4,6 +4,15 @@ from account.models import Account
 
 
 class Category(models.Model):
+    # Owner of a user-created category. NULL = global/system category visible to
+    # everyone. A non-null user means the category is private to that user only.
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='categories',
+        null=True,
+        blank=True,
+    )
     name = models.CharField(max_length=100)
     description = models.TextField(blank=True)
     icon = models.CharField(max_length=100, blank=True)
@@ -194,8 +203,21 @@ class Transaction(models.Model):
 
     # Additional metadata
     is_auto = models.BooleanField(default=False)  # True if automatically created
-    sms_hash = models.CharField(max_length=64, null=True, blank=True, unique=True, db_index=True)  # Unique identifier for SMS-based transactions
-    need_or_want = models.CharField(max_length=4, choices=NEED_OR_WANT_CHOICES, default='need')  # Added need_or_want field
+    is_refund = models.BooleanField(
+        default=False,
+        help_text="True if this transaction is a refund/reversal. Refunds reduce expense "
+                  "in analytics and are never counted as income."
+    )
+    is_transfer = models.BooleanField(
+        default=False,
+        help_text="True if this is a transfer between the user's own accounts. Excluded from "
+                  "spending/income totals in analytics (authoritative over heuristic detection)."
+    )
+    sms_hash = models.CharField(max_length=64, null=True, blank=True, db_index=True)  # SMS dedup key — unique PER USER (checked in code), not globally
+    # Splitwise link: set when a split is pushed to, or imported from, Splitwise.
+    # Used to dedupe imports and to show "already split". Not the Splitwise data itself.
+    splitwise_expense_id = models.BigIntegerField(null=True, blank=True, db_index=True)
+    need_or_want = models.CharField(max_length=4, choices=NEED_OR_WANT_CHOICES, default='want')  # Defaults to 'want'
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -210,11 +232,65 @@ class Transaction(models.Model):
         indexes = [
             models.Index(fields=['sms_hash']),
             models.Index(fields=['merchant']),
+            # Analytics access patterns: every analytics query is user-scoped over a
+            # date range, and most also filter by type or category. These composite
+            # indexes cover the on-demand aggregation strategy.
+            models.Index(fields=['user', '-date'], name='txn_user_date_idx'),
+            models.Index(fields=['user', 'transaction_type', 'date'], name='txn_user_type_date_idx'),
+            models.Index(fields=['user', 'category', 'date'], name='txn_user_cat_date_idx'),
         ]
 
 
 class Tag(models.Model):
     name = models.CharField(max_length=100)
+
+
+class Budget(models.Model):
+    """
+    A spending budget for a user, optionally scoped to a single category.
+    Used by the analytics Financial Health Score (budget adherence component)
+    and available for budget-vs-actual reporting.
+
+    A budget with category=None is an overall (all-categories) spending cap.
+    """
+    PERIOD_CHOICES = (
+        ('weekly', 'Weekly'),
+        ('monthly', 'Monthly'),
+        ('yearly', 'Yearly'),
+    )
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='budgets')
+    category = models.ForeignKey(
+        Category,
+        on_delete=models.PROTECT,
+        related_name='budgets',
+        null=True,
+        blank=True,
+        help_text="Category this budget applies to. Null means an overall spending budget."
+    )
+    amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        help_text="Budget limit for the period (INR, 2 decimal places)."
+    )
+    period = models.CharField(max_length=10, choices=PERIOD_CHOICES, default='monthly')
+    start_date = models.DateField(help_text="Date this budget takes effect.")
+    end_date = models.DateField(null=True, blank=True, help_text="Null means open-ended.")
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Budget'
+        verbose_name_plural = 'Budgets'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['user', 'category', 'is_active']),
+        ]
+
+    def __str__(self):
+        scope = self.category.name if self.category else 'Overall'
+        return f"{self.user.username} · {scope} · ₹{self.amount}/{self.period}"
 
 
 class MerchantAlias(models.Model):

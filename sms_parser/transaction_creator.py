@@ -11,6 +11,41 @@ from .models import SMSMessage
 from .merchant_cleaner import get_merchant_cleaner
 
 
+# A credit that is really money coming back for a prior purchase. Flagged so analytics
+# nets it against expense and never counts it as income (Master Spec §10).
+REFUND_PATTERN = re.compile(r'\b(refund(?:ed)?|reversal|reversed|charge\s?back)\b', re.IGNORECASE)
+
+
+def is_refund_sms(text: str) -> bool:
+    """True if the SMS text indicates a refund/reversal."""
+    return bool(text and REFUND_PATTERN.search(text))
+
+
+# Signals that a charge is a recurring subscription. Two kinds:
+#  1. Auto-debit / mandate language common in Indian bank SMS.
+#  2. Well-known subscription merchants.
+# When either matches we set Transaction.is_recurring so the analytics behavior
+# engine can flag it as a subscription from the very first charge (instead of
+# waiting for 3 monthly repeats to be inferred).
+RECURRING_KEYWORDS = re.compile(
+    r'\b(e[-\s]?mandate|mandate|standing\s*instruction|auto[-\s]?debit(?:ed)?|auto[-\s]?pay|autopay'
+    r'|nach|ecs|si\s*debit|recurring|subscription|renew(?:ed|al)?)\b',
+    re.IGNORECASE,
+)
+SUBSCRIPTION_MERCHANTS = re.compile(
+    r'\b(netflix|spotify|hotstar|disney\+?|prime\s*video|amazon\s*prime|youtube\s*premium|jiocinema|jiohotstar'
+    r'|sonyliv|zee5|gaana|wynk|apple\s*(?:music|tv|icloud|one)|google\s*one|audible|linkedin\s*premium|canva'
+    r'|chatgpt|openai|adobe|dropbox|notion|microsoft\s*365|office\s*365|xbox|playstation|swiggy\s*one'
+    r'|zomato\s*(?:gold|pro)|cult\.?fit|gym)\b',
+    re.IGNORECASE,
+)
+
+
+def is_recurring_sms(text: str) -> bool:
+    """True if the SMS text indicates a recurring subscription / auto-debit."""
+    return bool(text and (RECURRING_KEYWORDS.search(text) or SUBSCRIPTION_MERCHANTS.search(text)))
+
+
 def clean_merchant_name(merchant_text: str) -> str:
     """
     Clean merchant name to remove clutter and format properly.
@@ -322,10 +357,11 @@ def create_transaction_from_sms(
         parsed_data['amount']
     )
     
-    # Check if transaction with this hash already exists
-    existing = Transaction.objects.filter(sms_hash=sms_hash).first()
+    # Check if THIS USER already has a transaction with this hash (per-user dedup —
+    # different users legitimately have the same bank SMS content).
+    existing = Transaction.objects.filter(user=user, sms_hash=sms_hash).first()
     if existing:
-        print(f"Duplicate transaction detected (hash: {sms_hash[:16]}...), skipping")
+        print(f"Duplicate transaction detected for user {user.id} (hash: {sms_hash[:16]}...), skipping")
         return None
     
     # Find appropriate account using intelligent discovery
@@ -390,6 +426,8 @@ def create_transaction_from_sms(
         description=description,
         date=sms.received_at,
         is_auto=True,
+        is_refund=is_refund_sms(sms.message_body),
+        is_recurring=is_recurring_sms(sms.message_body),
         sms_hash=sms_hash  # Store the unique hash
     )
     
@@ -399,5 +437,12 @@ def create_transaction_from_sms(
     else:
         account.current_balance += Decimal(str(parsed_data['amount']))
     account.save()
-    
+
+    # Fire a push notification (best-effort; never breaks transaction creation).
+    try:
+        from notifications.services import notify_transaction_created
+        notify_transaction_created(user, transaction)
+    except Exception:
+        pass
+
     return transaction

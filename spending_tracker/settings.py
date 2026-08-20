@@ -47,8 +47,20 @@ INSTALLED_APPS = [
     'account',
     'transaction',
     'sms_parser',
-    'api'
+    'api',
+    'analytics',
+    'splitwise',
+    'notifications',
 ]
+
+# --- Splitwise integration (OAuth2) ---------------------------------------
+# Register an app at https://secure.splitwise.com/apps to obtain these.
+# No credentials are hardcoded; connect is disabled until they are set.
+SPLITWISE_CLIENT_ID = os.environ.get('SPLITWISE_CLIENT_ID', '')
+SPLITWISE_CLIENT_SECRET = os.environ.get('SPLITWISE_CLIENT_SECRET', '')
+SPLITWISE_REDIRECT_URI = os.environ.get('SPLITWISE_REDIRECT_URI', '')
+# Deep link the browser returns to after OAuth, to reopen the mobile app.
+SPLITWISE_APP_REDIRECT = os.environ.get('SPLITWISE_APP_REDIRECT', 'traxen://splitwise')
 
 MIDDLEWARE = [
     'spending_tracker.middleware.RequestErrorLoggerMiddleware',
@@ -177,6 +189,22 @@ TWILIO_VERIFY_SID = os.getenv('TWILIO_VERIFY_SID', '')
 
 # OTP Mode: True = Mock mode (development), False = Production mode (real Twilio)
 USE_MOCK_OTP = os.getenv('USE_MOCK_OTP', 'True').lower() == 'true'
+
+# Firebase Cloud Messaging (push notifications).
+# Provide a service-account credential ONE of two ways (leave both blank for
+# PLACEHOLDER mode — the pipeline logs instead of sending):
+#   FIREBASE_CREDENTIALS       = /path/to/serviceAccount.json
+#   FIREBASE_CREDENTIALS_JSON  = '{"type":"service_account", ...}'  (raw JSON)
+FIREBASE_CREDENTIALS = os.getenv('FIREBASE_CREDENTIALS', '')
+FIREBASE_CREDENTIALS_JSON = os.getenv('FIREBASE_CREDENTIALS_JSON', '')
+
+# Google Sign-In — accepted OAuth client IDs (audiences) for verifying ID tokens.
+# Comma-separated. On Android with a serverClientId the token's `aud` is the WEB
+# client ID, so include that here (plus iOS client id if/when you add iOS).
+# e.g. GOOGLE_OAUTH_CLIENT_IDS="123-web.apps.googleusercontent.com,456-android.apps.googleusercontent.com"
+GOOGLE_OAUTH_CLIENT_IDS = [
+    c.strip() for c in os.getenv('GOOGLE_OAUTH_CLIENT_IDS', '').split(',') if c.strip()
+]
 
 # CORS settings
 CORS_ALLOWED_ORIGINS = [

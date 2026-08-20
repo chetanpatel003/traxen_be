@@ -366,7 +366,12 @@ class BatchSMSProcessor:
             status='pending'  # Keep as pending for user review
         )
         
-        # Auto-approve: create actual transaction via transaction_creator
+        # Auto-approve: create the actual transaction via transaction_creator.
+        # create_transaction_from_sms returns None ONLY when the transaction already
+        # exists (duplicate content hash). In BOTH cases — newly created or already
+        # present — the transaction is in the feed, so this pending is not a review
+        # item and must be marked approved. Only a genuine exception leaves it
+        # 'pending' for manual review.
         try:
             from .transaction_creator import create_transaction_from_sms
             actual_transaction = create_transaction_from_sms(
@@ -374,16 +379,15 @@ class BatchSMSProcessor:
                 sms=sms_message,
                 parsed_data=parsed_data
             )
-            if actual_transaction:
-                pending_txn.status = 'approved'
-                pending_txn.save()
-                logger.debug(
-                    f"Auto-approved transaction: {transaction_type} ₹{parsed_data.get('amount')} "
-                    f"from {merchant_name}"
-                )
+            pending_txn.status = 'approved'
+            pending_txn.save()
+            logger.debug(
+                f"Auto-approved transaction ({'new' if actual_transaction else 'duplicate'}): "
+                f"{transaction_type} ₹{parsed_data.get('amount')} from {merchant_name}"
+            )
         except Exception as e:
             logger.error(f"Error auto-approving transaction: {e}")
-            # Keep as pending if auto-approve fails — user can review manually
+            # Keep as pending ONLY on genuine failure — user can review manually
         
         # Mark SMS as processed
         sms_message.processed = True
@@ -404,11 +408,14 @@ class BatchSMSProcessor:
         cache_key = f"sms_hash_{self.user.id}_{sms_hash}"
         cache.set(cache_key, True, timeout=3600)
         
-        self.stats['successful'] += 1
-        self.stats['pending_review'] += 1
-        
+        # Count against the final status: auto-approved vs left for review.
+        if pending_txn.status == 'approved':
+            self.stats['successful'] += 1
+        else:
+            self.stats['pending_review'] += 1
+
         logger.debug(
-            f"Created pending transaction: {transaction_type} ₹{parsed_data.get('amount')} "
+            f"Processed SMS -> {pending_txn.status}: {transaction_type} ₹{parsed_data.get('amount')} "
             f"from {merchant_name} (confidence: {overall_confidence:.2f})"
         )
         

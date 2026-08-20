@@ -15,16 +15,30 @@ router.register(r'account-types', views.AccountTypeViewSet)
 router.register(r'transactions', views.TransactionViewSet)
 router.register(r'categories', views.CategoryViewSet)
 router.register(r'tags', views.TagViewSet)
+router.register(r'budgets', views.BudgetViewSet)
 router.register(r'goals', goal_views.GoalViewSet, basename='goal')
 
 urlpatterns = [
     path('', include(router.urls)),
     path('dashboard/', views.dashboard_view, name='dashboard'),
+
+    # Financial analytics (read-only, derived) — /api/analytics/*
+    path('analytics/', include('analytics.urls')),
+
+    # Splitwise integration (live proxy + two-way split sync) — /api/splitwise/*
+    path('splitwise/', include('splitwise.urls')),
+
+    # Push notifications (device registration, preferences, feed) — /api/notifications/*
+    path('notifications/', include('notifications.urls')),
+    path('profile/emergency-fund/', views.emergency_fund_view, name='emergency-fund'),
     
     # Authentication endpoints
     path('auth/signup/', auth_views.signup_view, name='signup'),
     path('auth/login/', auth_views.login_view, name='login'),
+    path('auth/google/', auth_views.google_auth_view, name='google-auth'),
+    path('auth/google/link/', auth_views.google_link_view, name='google-link'),
     path('auth/complete-profile/', auth_views.complete_profile_view, name='complete-profile'),
+    path('auth/delete-account/', auth_views.delete_account_view, name='delete-account'),
     path('auth/profile/<int:user_id>/', auth_views.get_profile_view, name='get-profile'),
     path('auth/verify-code/', auth_views.verify_code_view, name='verify-code'),
     path('auth/refresh-token/', auth_views.refresh_token_view, name='refresh-token'),

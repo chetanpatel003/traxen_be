@@ -98,9 +98,11 @@ class TransactionParser:
             r'refund(?:ed)?\s+(?:of\s+)?(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
             # "Amt X will be refunded" — IRCTC cancellation
             r'amt\s+(\d+(?:,\d+)*(?:\.\d{1,2})?)\s+will\s+be\s+refunded',
+            # "reversal/reversed of Rs.X" — failed-txn amount credited back
+            r'(?:reversal|reversed)\s+(?:of\s+)?(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
         ],
         'balance': [
-            r'(?:balance|bal|avbl\s*bal|available\s*balance|avl\s*(?:bal|limit))[\s:]+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{2})?)',
+            r'(?:avbl\s*bal|available\s*(?:balance|limit|credit\s*limit)|avl\s*(?:bal|limit|lmt)|a\/?c\s*bal|updated\s*balance|new\s*balance|total\s*balance|outstanding|balance|bal)[\s:.]+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{2})?)',
             r'(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{2})?)\s+(?:balance|bal)',
         ],
         'account': [
@@ -117,13 +119,93 @@ class TransactionParser:
         ],
     }
 
-    # Known bank/financial institution senders
+    # Known bank/financial institution DLT sender codes (matched as a substring of
+    # the full "XX-CODE-Y" sender). This is a fast-path allow-list; banks not listed
+    # here still parse via the financial-keyword fallback in is_financial_sms().
     KNOWN_SENDERS = [
-        'SBIINB', 'HDFCBK', 'ICICIB', 'AXISBK', 'PNBSMS', 'BOISMS',
-        'UNIONBK', 'KOTAKBK', 'YESBK', 'INDBNK', 'SCBANK', 'CBSSBI',
-        'SBYONO', 'BOIIND', 'HDFCBN', 'IDFCFB', 'AXISBK',
+        # SBI
+        'SBIINB', 'CBSSBI', 'SBYONO', 'SBICRD', 'ATMSBI', 'SBIUPI', 'SBIBNK',
+        # HDFC
+        'HDFCBK', 'HDFCBN',
+        # ICICI
+        'ICICIB', 'ICICIT',
+        # Axis
+        'AXISBK', 'AXISBN',
+        # Kotak
+        'KOTAKB', 'KOTAKBK',
+        # IDFC FIRST
+        'IDFCFB', 'IDFCBK',
+        # IndusInd
+        'INDUSB', 'INDUSI',
+        # YES Bank
+        'YESBK', 'YESBNK',
+        # PNB
+        'PNBSMS', 'PNBBNK',
+        # Bank of Baroda
+        'BOBTXN', 'BOBSMS', 'BOBIBN', 'BARODA',
+        # Canara
+        'CANBNK', 'CANARA',
+        # Union Bank
+        'UNIONBK', 'UNIONB',
+        # Bank of India
+        'BOISMS', 'BOIIND',
+        # Indian Bank
+        'INDBNK',
+        # Federal Bank
+        'FEDBNK',
+        # Bandhan Bank
+        'BANDHN',
+        # RBL Bank
+        'RBLBNK',
+        # IDBI Bank
+        'IDBIBK', 'IDBIBN',
+        # AU Small Finance
+        'AUBANK', 'AUSFBL',
+        # UCO Bank
+        'UCOBNK',
+        # Standard Chartered
+        'SCBANK',
+        # Wallets / UPI apps
         'PAYTM', 'GPAY', 'PHONEPE', 'AMAZNP', 'BHARTP',
+        # Insurance
         'ACKOGI',  # Acko Insurance
+    ]
+
+    # ── UPI (India-specific) ────────────────────────────────────────────────
+    # Bank / PSP handles that follow the "@" in a VPA. Used to (a) recognise a
+    # VPA and (b) pull a readable merchant name out of "<name>@<handle>", which
+    # is how the vast majority of Indian UPI transactions carry the merchant.
+    UPI_HANDLES = [
+        'oksbi', 'okhdfcbank', 'okaxis', 'okicici', 'okbizaxis',
+        'paytm', 'ptys', 'ptsbi', 'pthdfc', 'ptaxis', 'ybl', 'ibl', 'axl', 'apl',
+        'axisbank', 'axisb', 'axis', 'hdfcbank', 'hdfc', 'icici', 'icicibank',
+        'sbi', 'kotak', 'kmbl', 'kmb', 'indus', 'idfcbank', 'idfcfirst',
+        'federal', 'fbl', 'yesbank', 'yesbankltd', 'yespay', 'yesg', 'rbl',
+        'pnb', 'boi', 'cnrb', 'uboi', 'unionbank', 'unionbankofindia', 'uco',
+        'barodampay', 'dbs', 'citi', 'citigold', 'aubank', 'airtel', 'axisgo',
+        'freecharge', 'jupiteraxis', 'sliceaxis', 'fam', 'naviaxis', 'timecosmos',
+        'yapl', 'waaxis', 'wahdfcbank', 'waicici', 'jio', 'ikwik', 'sib', 'dlb',
+        'cred', 'yescred', 'rmhdfc', 'pockets', 'goaxb', 'abfspay', 'superyes',
+    ]
+
+    # VPA name-prefixes that are payment aggregators / QR ids, NOT merchant names.
+    VPA_NON_MERCHANT_PREFIXES = (
+        'paytmqr', 'bharatpe', 'razorpay', 'rzp', 'payu', 'billdesk', 'ccavenue',
+        'q', 'qr', 'upi', 'collect', 'mab', 'cred', 'na', 'test', 'merchant',
+        'phonepe', 'gpay', 'okgpay',
+    )
+
+    # If a matched "merchant" starts with one of these, it's a generic phrase
+    # (e.g. "your account for order ...") and should be discarded.
+    MERCHANT_STOP_PREFIXES = (
+        'your account', 'your a c', 'your ac', 'your card', 'account', 'a c ',
+        'self', 'the below', 'below account', 'your vpa', 'your upi', 'beneficiary',
+    )
+
+    # Reference / RRN / UTR / UPI-ref number extraction (India).
+    REFERENCE_PATTERNS = [
+        r'\b(?:upi\s*ref(?:erence)?\s*(?:no|number)?|ref(?:erence)?\s*(?:no|number)|rrn|utr|imps\s*ref|neft\s*ref|txn\s*(?:id|no|#)|transaction\s*(?:id|no))\b\s*[:.#=-]?\s*([A-Za-z0-9]{6,22})',
+        r'\bref\b\s*[:.#=-]?\s*(\d{6,22})',
     ]
 
     @staticmethod
@@ -201,6 +283,61 @@ class TransactionParser:
         return None
 
     @staticmethod
+    def extract_reference_no(message: str) -> Optional[str]:
+        """Extract a UPI ref / RRN / UTR / txn id (India). Returns the token or None."""
+        for pattern in TransactionParser.REFERENCE_PATTERNS:
+            m = re.search(pattern, message, re.IGNORECASE)
+            if m:
+                ref = m.group(1).strip()
+                if len(ref) >= 6:
+                    return ref
+        return None
+
+    @staticmethod
+    def extract_vpa_merchant(message: str) -> Optional[str]:
+        """
+        Pull a readable merchant name out of a UPI VPA, e.g.
+            'zomato@paytm'        -> 'Zomato'
+            'swiggy.payu@ybl'     -> 'Swiggy'
+            'paytmqr281...@paytm' -> None   (aggregator QR id, not a real name)
+            '9876543210@ybl'      -> None   (numeric handle)
+        """
+        handle_group = '|'.join(re.escape(h) for h in TransactionParser.UPI_HANDLES)
+        vpa_re = re.compile(
+            rf'\b([a-z0-9][a-z0-9._-]{{2,30}})@(?:{handle_group})\b',
+            re.IGNORECASE,
+        )
+        for m in vpa_re.finditer(message):
+            name = m.group(1)
+            base = re.split(r'[._-]', name)[0]        # segment before . _ -
+            base = re.sub(r'\d+$', '', base)           # drop trailing digits
+            if not base or base.lower() in TransactionParser.VPA_NON_MERCHANT_PREFIXES:
+                continue
+            letters = sum(c.isalpha() for c in base)
+            if letters < 3:
+                continue                               # cryptic / numeric id
+            return base.title()
+        return None
+
+    @staticmethod
+    def clean_merchant(m: Optional[str]) -> Optional[str]:
+        """Normalise a raw merchant string: reduce VPAs, drop generic phrases."""
+        if not m:
+            return None
+        m = m.strip()
+        # If it still contains a VPA, reduce to the readable name.
+        if '@' in m:
+            vpa = TransactionParser.extract_vpa_merchant(m)
+            if vpa:
+                return vpa
+            m = m.split('@')[0].strip()
+        low = m.lower()
+        for p in TransactionParser.MERCHANT_STOP_PREFIXES:
+            if low.startswith(p):
+                return None
+        return m if len(m) >= 3 else None
+
+    @staticmethod
     def parse_sms(sender: str, message: str) -> Optional[Dict[str, Any]]:
         """
         Parse SMS message and extract transaction details.
@@ -217,6 +354,7 @@ class TransactionParser:
             'merchant': None,
             'balance': None,
             'upi_id': None,
+            'reference_no': None,
         }
 
         # ── Amount + type extraction ────────────────────────────────────────
@@ -287,8 +425,17 @@ class TransactionParser:
                         merchant = m.title()
                         break
 
+        # 4. UPI VPA merchant (India — merchant is embedded in "<name>@<handle>")
+        if not merchant:
+            merchant = TransactionParser.extract_vpa_merchant(message)
+
+        # Normalise: reduce any leftover VPA to its name, drop generic phrases.
+        merchant = TransactionParser.clean_merchant(merchant)
         if merchant:
             result['merchant'] = merchant
+
+        # ── Reference / RRN / UTR / UPI ref ─────────────────────────────────
+        result['reference_no'] = TransactionParser.extract_reference_no(message)
 
         # ── UPI ID ─────────────────────────────────────────────────────────
         for pattern in TransactionParser.PATTERNS['upi']:

@@ -21,75 +21,47 @@ class SimpleTokenAuthentication(BaseAuthentication):
     
     def authenticate(self, request):
         auth_header = request.META.get('HTTP_AUTHORIZATION', '')
-        
-        # Debug logging
-        import logging
-        logger = logging.getLogger(__name__)
-        logger.info(f"🔐 AUTH DEBUG - Full request path: {request.path}")
-        logger.info(f"🔐 AUTH DEBUG - Request method: {request.method}")
-        logger.info(f"🔐 AUTH DEBUG - All headers: {dict(request.META)}")
-        logger.info(f"🔐 AUTH DEBUG - Authorization Header: '{auth_header}'")
-        
+
         if not auth_header:
-            # For development: fallback to user_id in query params or body
-            # TODO: Remove this in production
-            user_id = request.query_params.get('user_id') or request.data.get('user_id')
-            logger.info(f"🔐 AUTH DEBUG - No header, checking user_id: {user_id}")
-            if user_id:
-                try:
-                    user = User.objects.get(id=user_id)
-                    logger.info(f"🔐 AUTH DEBUG - Found user by ID: {user.username}")
-                    return (user, None)
-                except User.DoesNotExist:
-                    logger.warning(f"🔐 AUTH DEBUG - User ID {user_id} not found")
-                    return None
-            logger.warning("🔐 AUTH DEBUG - No auth header and no user_id")
+            # DEV-ONLY fallback: accept ?user_id= / body user_id when there is no
+            # Authorization header. Gated behind DEBUG so PRODUCTION never grants
+            # unauthenticated access by user_id (which would expose every user's data).
+            if settings.DEBUG:
+                user_id = request.query_params.get('user_id') or request.data.get('user_id')
+                if user_id:
+                    try:
+                        return (User.objects.get(id=user_id), None)
+                    except User.DoesNotExist:
+                        return None
             return None
-        
+
         # Extract token from "Token <token>" or "Bearer <token>"
         parts = auth_header.split()
-        
         if len(parts) != 2 or parts[0].lower() not in ['token', 'bearer']:
-            logger.error(f"🔐 AUTH DEBUG - Invalid header format: {auth_header}")
             raise AuthenticationFailed('Invalid authorization header format. Use: Token <token> or Bearer <token>')
-        
+
         token = parts[1]
-        logger.info(f"🔐 AUTH DEBUG - Token extracted: {token[:20]}...")
-        
         try:
-            # Decode JWT token
-            payload = jwt.decode(
-                token,
-                settings.SECRET_KEY,
-                algorithms=['HS256']
-            )
-            
+            payload = jwt.decode(token, settings.SECRET_KEY, algorithms=['HS256'])
+
             user_id = payload.get('user_id')
             if not user_id:
-                logger.error("🔐 AUTH DEBUG - No user_id in token payload")
                 raise AuthenticationFailed('Token payload invalid')
-            
-            # Get user from database
+
             try:
                 user = User.objects.get(id=user_id)
-                logger.info(f"🔐 AUTH DEBUG - Successfully authenticated user: {user.username}")
             except User.DoesNotExist:
-                logger.error(f"🔐 AUTH DEBUG - User {user_id} not found in database")
                 raise AuthenticationFailed('User not found')
-            
-            # Check if token is expired
+
             exp = payload.get('exp')
             if exp and datetime.utcnow().timestamp() > exp:
-                logger.warning("🔐 AUTH DEBUG - Token expired")
                 raise AuthenticationFailed('Token has expired')
-            
+
             return (user, token)
-            
+
         except jwt.ExpiredSignatureError:
-            logger.warning("🔐 AUTH DEBUG - JWT expired")
             raise AuthenticationFailed('Token has expired')
-        except jwt.InvalidTokenError as e:
-            logger.error(f"🔐 AUTH DEBUG - Invalid JWT: {str(e)}")
+        except jwt.InvalidTokenError:
             raise AuthenticationFailed('Invalid token')
     
     def authenticate_header(self, request):
