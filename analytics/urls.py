@@ -9,4 +9,6 @@ urlpatterns = [
     path('spending/', views.spending, name='analytics-spending'),
     path('goals/', views.goals, name='analytics-goals'),
     path('behavior/', views.behavior, name='analytics-behavior'),
+    # v2 rolling-horizon engine: the four cards from one endpoint (dual resolvers).
+    path('cards/', views.cards, name='analytics-cards'),
 ]
