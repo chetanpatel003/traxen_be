@@ -51,6 +51,7 @@ class TransactionSerializer(serializers.ModelSerializer):
         required=False,
         allow_null=True,
     )
+    goal = serializers.PrimaryKeyRelatedField(read_only=True)  # expose the goal id for reads
     goal_name = serializers.SerializerMethodField()
 
     class Meta:
@@ -59,7 +60,7 @@ class TransactionSerializer(serializers.ModelSerializer):
             'id', 'user', 'account', 'account_name', 'category', 'category_id', 'tag',
             'transaction_type', 'amount', 'description', 'merchant', 'merchant_name',
             'merchant_raw', 'date', 'is_recurring', 'is_auto', 'is_transfer', 'is_refund',
-            'need_or_want', 'goal_id', 'goal_name', 'splitwise_expense_id', 'created_at',
+            'need_or_want', 'goal', 'goal_id', 'goal_name', 'splitwise_expense_id', 'created_at',
         ]
 
     def get_merchant_name(self, obj):
