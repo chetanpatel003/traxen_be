@@ -156,6 +156,33 @@ def sync_incoming(user, limit=100):
     return {'imported': imported, 'skipped': skipped}
 
 
+def _category_for_expense(description, exp):
+    """Pick a Category for an imported Splitwise expense.
+
+    Splitwise-imported spend used to land as "Uncategorized". Derive it instead —
+    first from the expense DESCRIPTION (the text the user actually typed, e.g.
+    "Dinner at Toit"), then from Splitwise's own category name as a secondary hint,
+    and finally fall back to General Expense so nothing stays uncategorized.
+
+    Uses the same keyword categorizer as the SMS pipeline, so a Splitwise expense
+    and a bank SMS for the same kind of spend land in the SAME category — which is
+    what lets budget line items pick both up.
+    """
+    from sms_parser.transaction_creator import categorize_from_text
+    from transaction.models import Category
+
+    cat = categorize_from_text(description or '')
+    if cat is None:
+        sw_cat = ((exp.get('category') or {}).get('name') or '') if isinstance(exp, dict) else ''
+        if sw_cat:
+            cat = categorize_from_text(sw_cat)
+    if cat is None:
+        cat = Category.objects.get_or_create(
+            name='General Expense', is_expense=True, defaults={'icon': '💰'}
+        )[0]
+    return cat
+
+
 def _import_one_expense(user, sw_user_id, exp):
     """Create a Traxen transaction for the user's owed share of one expense."""
     exp_id = exp.get('id')
@@ -184,13 +211,14 @@ def _import_one_expense(user, sw_user_id, exp):
         return False
 
     date = parse_datetime(exp.get('date') or '') or timezone.now()
+    description = exp.get('description') or 'Splitwise expense'
     Transaction.objects.create(
         user=user,
         account=None,           # not a bank movement -> no balance mutation
-        category=None,
+        category=_category_for_expense(description, exp),
         transaction_type='expense',
         amount=owed,
-        description=exp.get('description') or 'Splitwise expense',
+        description=description,
         merchant_raw='Splitwise',
         date=date,
         is_auto=True,
