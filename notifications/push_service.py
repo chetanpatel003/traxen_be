@@ -96,7 +96,33 @@ def send_to_tokens(tokens, title, body, data=None, channel=DEFAULT_CHANNEL):
     invalid = []
     for idx, r in enumerate(resp.responses):
         if not r.success:
-            err = str(getattr(r.exception, 'code', '') or r.exception)
-            if 'not-registered' in err or 'invalid-registration-token' in err or 'invalid-argument' in err:
+            invalid_reason = _is_dead_token(r.exception)
+            logger.warning(
+                "FCM send failed for token ...%s: %s%s",
+                tokens[idx][-10:], r.exception,
+                ' (token is dead, deactivating)' if invalid_reason else '',
+            )
+            if invalid_reason:
                 invalid.append(tokens[idx])
     return resp.success_count, resp.failure_count, invalid
+
+
+def _is_dead_token(exc) -> bool:
+    """True when FCM says this token can never receive again (app uninstalled or
+    reinstalled, so a new token was issued).
+
+    firebase-admin raises UnregisteredError / SenderIdMismatchError; matching only
+    the lowercase-hyphenated strings missed those, so dead tokens were never
+    deactivated and every push to that device kept failing silently.
+    """
+    if exc is None:
+        return False
+    blob = f"{type(exc).__name__} {getattr(exc, 'code', '') or ''} {exc}".lower()
+    normalized = ''.join(ch for ch in blob if ch.isalnum())
+    return any(k in normalized for k in (
+        'unregistered',        # UnregisteredError / NotRegistered
+        'notregistered',
+        'invalidregistrationtoken',
+        'invalidargument',     # malformed token
+        'senderidmismatch',    # token belongs to another Firebase project
+    ))
