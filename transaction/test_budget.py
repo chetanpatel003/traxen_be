@@ -50,7 +50,7 @@ class BudgetProgressTest(TestCase):
         self.assertEqual(p['remaining'], Decimal('1750.00'))
         self.assertEqual(p['items_by_id'][self.groc_item.id]['spent'], Decimal('3250.00'))
         self.assertEqual(p['items_by_id'][self.groc_item.id]['percentage_used'], 65.0)
-        self.assertEqual(p['items_by_id'][self.rent_item.id]['status'], 'almost_there')  # 100% == fully
+        self.assertEqual(p['items_by_id'][self.rent_item.id]['status'], 'at_risk')  # 100% used
 
     def test_on_track_status(self):
         self._expense(self.rent, '10000.00', 2)
@@ -69,11 +69,47 @@ class BudgetProgressTest(TestCase):
         self.assertEqual(p['items_by_id'][self.groc_item.id]['status'], 'over_budget')
         self.assertEqual(p['items_by_id'][self.groc_item.id]['over_amount'], Decimal('1000.00'))
 
-    def test_not_started(self):
+    def test_zero_spend_inside_period_is_on_track(self):
+        # Spending nothing while the period runs is On Track, not "Not Started"
+        # ("Not Started" is reserved for a period that hasn't begun — spec §4).
         p = compute_progress(self.budget, now=AUG_20)
-        self.assertEqual(p['status'], 'not_started')
+        self.assertEqual(p['status'], 'on_track')
         self.assertEqual(p['total_spent'], Decimal('0.00'))
         self.assertEqual(p['percentage_used'], 0.0)
+
+    def test_future_budget_not_started_never_negative_days(self):
+        future = Budget.objects.create(
+            user=self.user, name='October', amount=Decimal('40000.00'), period='monthly',
+            start_date=date(2026, 10, 1), end_date=date(2026, 10, 31))
+        BudgetItem.objects.create(budget=future, category=self.rent, name='Rent',
+                                  planned_amount=Decimal('40000.00'))
+        p = compute_progress(future, now=AUG_20)          # 42 days before it starts
+        self.assertEqual(p['status'], 'not_started')
+        self.assertEqual(p['days_until_start'], 42)
+        self.assertTrue(p['is_future'])
+        self.assertGreaterEqual(p['days_left'], 0)        # never negative
+        self.assertEqual(p['time_label'], 'Starts in 42 days')
+
+    def test_completed_budget(self):
+        past = Budget.objects.create(
+            user=self.user, name='July', amount=Decimal('10000.00'), period='monthly',
+            start_date=date(2026, 7, 1), end_date=date(2026, 7, 31))
+        BudgetItem.objects.create(budget=past, category=self.groc, name='Groceries',
+                                  planned_amount=Decimal('10000.00'))
+        Transaction.objects.create(
+            user=self.user, category=self.groc, transaction_type='expense',
+            amount=Decimal('9000.00'), date=timezone.make_aware(datetime(2026, 7, 10, 12, 0)))
+        p = compute_progress(past, now=AUG_20)
+        self.assertEqual(p['status'], 'completed')
+        self.assertTrue(p['is_completed'])
+        self.assertEqual(p['days_left'], 0)
+        self.assertEqual(p['time_label'], 'Completed')
+
+    def test_at_risk_when_spending_outpaces_the_clock(self):
+        # 80% of a monthly budget spent by day 5 -> pace ratio far above 1.15
+        self._expense(self.rent, '20000.00', 2)
+        p = compute_progress(self.budget, now=timezone.make_aware(datetime(2026, 8, 5, 12, 0)))
+        self.assertEqual(p['status'], 'at_risk')
 
     def test_transfers_and_refunds_excluded(self):
         self._expense(self.groc, '1000.00', 5)

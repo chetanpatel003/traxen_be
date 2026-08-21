@@ -20,14 +20,18 @@ from django.utils import timezone
 
 ZERO = Decimal('0.00')
 CENTS = Decimal('0.01')
-ALMOST_THRESHOLD = 0.80          # >= 80% of plan used -> "Almost There"
-PACE_LEAD = 0.25                 # spending this far ahead of time elapsed -> warn
+
+# Status model (spec §4/§5): compare how much has been SPENT with how much of the
+# PERIOD has passed — ₹20,000 on day 5 means something very different from day 29.
+PACE_ON_TRACK = 1.15             # usage% / elapsed% at or below this = On Track
+ITEM_GREEN_MAX = 0.75            # item usage <= 75% = green (spec §11)
 
 STATUS_LABELS = {
-    'not_started': 'Not Started',
-    'on_track': 'On Track',
-    'almost_there': 'Almost There',
-    'over_budget': 'Over Budget',
+    'not_started': 'Not Started',   # grey — period hasn't begun
+    'on_track': 'On Track',         # green
+    'at_risk': 'At Risk',           # yellow — spending faster than the clock
+    'over_budget': 'Over Budget',   # red
+    'completed': 'Completed',       # period ended within plan
 }
 
 
@@ -60,32 +64,48 @@ def _pct(spent, planned):
     return 0.0
 
 
-def _item_status(spent, planned):
-    if planned <= 0 or spent <= 0:
+def _elapsed_fraction(now, start_dt, end_dt):
+    """How much of the period has passed, 0..1 (0 before it starts, 1 after it ends)."""
+    total = (end_dt - start_dt).total_seconds()
+    if total <= 0:
+        return 1.0
+    return max(0.0, min(1.0, (now - start_dt).total_seconds() / total))
+
+
+def _item_status(spent, planned, elapsed_frac=None):
+    """Per-item status (spec §11): <=75% green, <=100% yellow, >100% red — plus an
+    early-period pace nudge so "most of the budget used on day 3" reads as a warning."""
+    if planned <= 0:
         return 'not_started'
     if spent > planned:
         return 'over_budget'
-    if float(spent) / float(planned) >= ALMOST_THRESHOLD:
-        return 'almost_there'
+    if spent <= 0:
+        return 'not_started'
+    usage = float(spent) / float(planned)
+    if usage > ITEM_GREEN_MAX:
+        return 'at_risk'
+    # Spending far ahead of the clock early in the period is also a warning.
+    if elapsed_frac is not None and elapsed_frac > 0 and usage > 0:
+        if usage / max(elapsed_frac, 0.01) > PACE_ON_TRACK and usage >= 0.40:
+            return 'at_risk'
     return 'on_track'
 
 
 def _budget_status(spent, planned, now, start_dt, end_dt):
-    """Percentage-based with a light time-pace nudge (spec §5)."""
-    if planned <= 0 or spent <= 0:
+    """Budget status (spec §5): pace-aware, never a judgement on absolute amount."""
+    if now < start_dt:
+        return 'not_started'                     # future budget — grey
+    if planned <= 0:
         return 'not_started'
     if spent > planned:
-        return 'over_budget'
-    frac = float(spent) / float(planned)
-    if frac >= ALMOST_THRESHOLD:
-        return 'almost_there'
-    total = (end_dt - start_dt).total_seconds()
-    elapsed = (now - start_dt).total_seconds()
-    if total > 0 and elapsed > 0:
-        elapsed_frac = max(0.0, min(1.0, elapsed / total))
-        if frac >= elapsed_frac + PACE_LEAD and frac >= 0.5:
-            return 'almost_there'   # spending well ahead of the clock
-    return 'on_track'
+        return 'over_budget'                     # red, even after the period ends
+    if now > end_dt:
+        return 'completed'                       # ended within plan
+    elapsed_frac = _elapsed_fraction(now, start_dt, end_dt)
+    usage = float(spent) / float(planned)
+    if elapsed_frac <= 0:
+        return 'on_track'
+    return 'on_track' if (usage / elapsed_frac) <= PACE_ON_TRACK else 'at_risk'
 
 
 def compute_progress(budget, now=None):
@@ -124,6 +144,8 @@ def compute_progress(budget, now=None):
         if it.category_id:
             cat_allocated[it.category_id] += (it.planned_amount or ZERO)
 
+    elapsed_frac = _elapsed_fraction(now, start_dt, end_dt)
+
     items_by_id = {}
     total_planned = ZERO
     for it in items:
@@ -132,7 +154,7 @@ def compute_progress(budget, now=None):
         cat_alloc = cat_allocated.get(it.category_id, ZERO)
         cat_spent = spent_by_cat.get(it.category_id, ZERO) if it.category_id else ZERO
         item_spent = (cat_spent * planned / cat_alloc) if cat_alloc > 0 else ZERO
-        st = _item_status(item_spent, planned)
+        st = _item_status(item_spent, planned, elapsed_frac)
         items_by_id[it.id] = {
             'category_id': it.category_id,
             'spent': _q(item_spent),
@@ -147,7 +169,7 @@ def compute_progress(budget, now=None):
     by_category = {}
     for cat_id, alloc in cat_allocated.items():
         spent = spent_by_cat.get(cat_id, ZERO)
-        st = _item_status(spent, alloc)
+        st = _item_status(spent, alloc, elapsed_frac)
         by_category[cat_id] = {
             'category_id': cat_id,
             'allocated': _q(alloc),
@@ -175,10 +197,20 @@ def compute_progress(budget, now=None):
     carried = budget.carried_over_amount or ZERO
 
     today = now.date()
-    days_left = max(0, (end_date - today).days + (1 if today <= end_date else 0))
-    if today < start_date:
-        days_left = (end_date - start_date).days + 1
     days_total = (end_date - start_date).days + 1
+    is_future = today < start_date
+    is_completed = today > end_date
+    # Never negative (spec §29): a future budget reports days UNTIL it starts.
+    days_until_start = max(0, (start_date - today).days) if is_future else 0
+    days_left = 0 if is_completed else (days_total if is_future
+                                        else max(0, (end_date - today).days + 1))
+
+    if is_future:
+        time_label = f"Starts in {days_until_start} day{'s' if days_until_start != 1 else ''}"
+    elif is_completed:
+        time_label = 'Completed'
+    else:
+        time_label = f"{days_left} day{'s' if days_left != 1 else ''} left"
 
     return {
         'total_planned': _q(total_planned),
@@ -192,6 +224,10 @@ def compute_progress(budget, now=None):
         'carried_over_amount': _q(carried),
         'days_left': days_left,
         'days_total': days_total,
+        'days_until_start': days_until_start,
+        'is_future': is_future,
+        'is_completed': is_completed,
+        'time_label': time_label,
         'start_date': start_date.isoformat(),
         'end_date': end_date.isoformat(),
         'items_by_id': items_by_id,

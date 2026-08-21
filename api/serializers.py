@@ -236,6 +236,15 @@ class BudgetSerializer(serializers.ModelSerializer):
         rep['status_label'] = progress['status_label']
         rep['days_left'] = progress['days_left']
         rep['days_total'] = progress['days_total']
+        rep['days_until_start'] = progress['days_until_start']
+        rep['is_future'] = progress['is_future']
+        rep['is_completed'] = progress['is_completed']
+        rep['time_label'] = progress['time_label']
+        rep['by_category'] = [
+            {**c, 'allocated': str(c['allocated']), 'spent': str(c['spent']),
+             'remaining': str(c['remaining']), 'over_amount': str(c['over_amount'])}
+            for c in progress['by_category'].values()
+        ]
         # end_date is guaranteed resolved (defaulted) even if the column was null
         rep['start_date'] = progress['start_date']
         rep['end_date'] = progress['end_date']
