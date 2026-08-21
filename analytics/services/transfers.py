@@ -78,7 +78,12 @@ class AnalyticsScope:
         base_all = Transaction.objects.filter(user=user, date__gte=start, date__lte=end)
         # Explicit user-marked transfers are authoritative; the heuristic catches the rest
         # (among non-transfer, non-refund rows). Both are excluded from every total.
-        candidates = base_all.filter(is_transfer=False, is_refund=False)
+        # Splitwise-imported rows are never internal transfers — they're booked to the
+        # dedicated Splitwise account, so without this they could be paired with an
+        # equal-amount income in a real account and wrongly dropped from spending.
+        candidates = base_all.filter(
+            is_transfer=False, is_refund=False, splitwise_expense_id__isnull=True
+        )
         self.transfer_ids = detect_transfer_ids(candidates)
         self.base = base_all.exclude(is_transfer=True).exclude(id__in=self.transfer_ids)
 

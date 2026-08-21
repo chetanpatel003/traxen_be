@@ -37,9 +37,32 @@ class SplitwiseImportTests(TestCase):
         txn = Transaction.objects.get(user=self.user, splitwise_expense_id=999001)
         self.assertEqual(txn.transaction_type, 'expense')
         self.assertEqual(txn.amount, Decimal('600.00'))
-        self.assertIsNone(txn.account_id)      # no bank movement -> no balance change
         self.assertTrue(txn.is_auto)
         self.assertEqual(txn.merchant_raw, 'Splitwise')
+
+        # Booked to the dedicated Splitwise account (a payment source, not a bank),
+        # and that account's balance is never mutated — so bank balances stay correct.
+        self.assertIsNotNone(txn.account_id)
+        self.assertEqual(txn.account.name, 'Splitwise')
+        self.assertEqual(txn.account.current_balance, Decimal('0.00'))
+
+    def test_import_reuses_one_splitwise_account(self):
+        """Repeated imports must not spawn duplicate Splitwise accounts."""
+        from account.models import Account
+        services._import_one_expense(self.user, 222, SAMPLE)
+        second = dict(SAMPLE, id=999002)
+        services._import_one_expense(self.user, 222, second)
+        self.assertEqual(
+            Account.objects.filter(user=self.user, name='Splitwise').count(), 1)
+
+    def test_import_categorises_from_description(self):
+        """Imported expenses are categorised from the description, never left blank."""
+        txn_created = services._import_one_expense(self.user, 222, dict(SAMPLE, id=999003,
+                                                                        description='Dinner at Toit'))
+        self.assertTrue(txn_created)
+        txn = Transaction.objects.get(user=self.user, splitwise_expense_id=999003)
+        self.assertIsNotNone(txn.category)
+        self.assertEqual(txn.category.name, 'Food & Dining')
 
     def test_dedupes_same_expense(self):
         services._import_one_expense(self.user, 222, SAMPLE)

@@ -43,6 +43,35 @@ def connect_url(state):
     return sw.authorize_url(state)
 
 
+SPLITWISE_ACCOUNT_NAME = 'Splitwise'
+
+
+def get_or_create_splitwise_account(user):
+    """The 'Splitwise' account every imported Splitwise expense is booked against.
+
+    Splitwise spend isn't a bank movement, so it gets its own account rather than
+    polluting a real one — that keeps it visible/filterable as a payment source
+    while leaving bank balances untouched. Balance stays 0 and is never mutated
+    here (all balance changes go through transaction_creator).
+    """
+    from account.models import Account, AccountType
+    acc_type, _ = AccountType.objects.get_or_create(
+        name=SPLITWISE_ACCOUNT_NAME,
+        defaults={'description': 'Expenses shared via Splitwise', 'icon': '🤝'},
+    )
+    account, _ = Account.objects.get_or_create(
+        user=user,
+        name=SPLITWISE_ACCOUNT_NAME,
+        defaults={
+            'type': acc_type,
+            'current_balance': Decimal('0.00'),
+            'is_active': True,
+            'description': 'Expenses shared with friends via Splitwise',
+        },
+    )
+    return account
+
+
 def complete_connection(user, code):
     """Exchange the OAuth code and store the token + Splitwise user id."""
     token = sw.exchange_code_for_token(code)
@@ -52,6 +81,9 @@ def complete_connection(user, code):
     if me and me.get('id'):
         profile.splitwise_user_id = me['id']
     profile.save(update_fields=['splitwise_access_token', 'splitwise_user_id', 'updated_at'])
+    # Connecting provisions the Splitwise account up-front, so it shows as a payment
+    # source even before the first sync.
+    get_or_create_splitwise_account(user)
     return me
 
 
@@ -211,7 +243,10 @@ def _import_one_expense(user, sw_user_id, exp):
     description = exp.get('description') or 'Splitwise expense'
     Transaction.objects.create(
         user=user,
-        account=None,           # not a bank movement -> no balance mutation
+        # Booked against the dedicated Splitwise account. Its balance is never
+        # mutated, so bank balances stay correct while the spend is still
+        # attributable to a payment source.
+        account=get_or_create_splitwise_account(user),
         category=_category_for_expense(description, exp),
         transaction_type='expense',
         amount=owed,
