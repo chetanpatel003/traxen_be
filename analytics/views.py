@@ -85,91 +85,34 @@ def behavior(request):
     return _run(request, build_behavior)
 
 
-def _win_payload(w):
-    return {
-        'type': w['type'],
-        'start_date': w['startDate'].date().isoformat(),
-        'end_date': w['endDate'].date().isoformat(),
-        'days_total': w['daysTotal'],
-        'days_elapsed': w['daysElapsed'],
-        'days_remaining': w['daysRemaining'],
-    }
-
-
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def cards(request):
-    """Analytics v2 — the four cards from one engine (spec §6, AnalyticsResultV2).
+    """Analytics v3 — the four tiles from ONE central engine (the simple-truth model).
 
-    The dropdown drives TWO resolvers: a backward trailing window (Financial Health,
-    Budget Performance) and a forward forecast horizon (Money Forecast, Safe to Spend).
-    ?range=this_month|3m|6m|all_time|specific_month|custom  (+ month=YYYY-MM for
-    specific_month, +start_date/end_date for custom).
+    Grounded only in Income + Expenditure + Goals + Budget. Each tile carries a value,
+    a green/yellow/red state, a one-line human insight, and the raw numbers behind it.
+    ?range=this_week|this_month|past_3_months|past_6_months|all_time|custom
+    (+ start_date & end_date for custom).
     """
-    user = request.user
-    today = timezone.now()
-    selection = periods.normalize_selection(request.query_params.get('range'))
-
-    start_date = end_date = month = None
+    from .services import engine
+    range_key = request.query_params.get('range') or 'this_month'
+    start_date = end_date = None
     try:
-        if selection == 'customRange':
-            sd, ed = request.query_params.get('start_date'), request.query_params.get('end_date')
-            if not sd or not ed:
-                return Response({'error': 'custom range requires start_date and end_date',
-                                 'code': 'INVALID_RANGE'}, status=status.HTTP_400_BAD_REQUEST)
+        sd = request.query_params.get('start_date')
+        ed = request.query_params.get('end_date')
+        if sd:
             start_date = datetime.strptime(sd, '%Y-%m-%d').date()
+        if ed:
             end_date = datetime.strptime(ed, '%Y-%m-%d').date()
-        elif selection == 'specificMonth':
-            m = request.query_params.get('month')
-            if not m:
-                return Response({'error': 'specific_month requires month=YYYY-MM',
-                                 'code': 'INVALID_RANGE'}, status=status.HTTP_400_BAD_REQUEST)
-            month = datetime.strptime(f'{m}-01', '%Y-%m-%d').date()
     except ValueError:
-        return Response({'error': 'Bad date parameter (expected YYYY-MM-DD / YYYY-MM)',
+        return Response({'error': 'Bad date parameter (expected YYYY-MM-DD)',
                          'code': 'INVALID_RANGE'}, status=status.HTTP_400_BAD_REQUEST)
 
-    inception = _earliest_transaction_date(user)
-    trailing = periods.resolve_trailing_window(
-        selection, today, start_date=start_date, end_date=end_date, month=month, inception=inception)
-    horizon = periods.resolve_forecast_horizon(
-        selection, today, start_date=start_date, end_date=end_date, month=month)
-
-    # Financial Health reuses the existing engine (unchanged formulas) over the
-    # trailing window, adapted into the ResolvedRange it expects.
     try:
-        rr = ResolvedRange(key=selection, start=trailing['startDate'], end=trailing['endDate'],
-                           prev_start=trailing['previousStartDate'], prev_end=trailing['previousEndDate'])
-        financial_health = build_health(user, rr)
+        result = engine.calculate(request.user, range_key, start_date, end_date)
     except Exception:
-        logger.exception('cards: financial_health failed')
-        financial_health = None
-
-    try:
-        budget_perf = budget_performance.compute(user, trailing)
-    except Exception:
-        logger.exception('cards: budget_performance failed')
-        budget_perf = {'available': False, 'emptyState': 'Unavailable'}
-
-    try:
-        forecast = money_forecast.compute(user, horizon, today=today)
-    except Exception:
-        logger.exception('cards: money_forecast failed')
-        forecast = {'value': None, 'label': 'Not enough data', 'actualOrEstimated': None,
-                    'confidence': None}
-
-    try:
-        sts = safe_to_spend.compute(user, horizon, today=today)
-    except Exception:
-        logger.exception('cards: safe_to_spend failed')
-        sts = {'total': None, 'daily': None, 'status': None, 'dataAvailability': 'unavailable'}
-
-    return Response({
-        'selection': selection,
-        'trailingWindow': {**_win_payload(trailing), 'is_current': trailing['isCurrent']},
-        'forecastHorizon': {**_win_payload(horizon), 'is_forecastable': horizon['isForecastable']},
-        'financialHealth': financial_health,
-        'budgetPerformance': budget_perf,
-        'moneyForecast': forecast,
-        'safeToSpend': sts,
-    })
+        logger.exception('cards: analytics engine failed')
+        return Response({'error': 'Could not compute analytics', 'code': 'ENGINE_ERROR'},
+                        status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    return Response(result)
