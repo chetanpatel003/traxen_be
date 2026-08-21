@@ -74,18 +74,17 @@ def send_to_tokens(tokens, title, body, data=None, channel=DEFAULT_CHANNEL):
 
     from firebase_admin import messaging
 
+    # DATA-ONLY message (no `notification` block) — REQUIRED so the client's
+    # setBackgroundMessageHandler runs when the app is backgrounded/quit and renders
+    # the notification via Notifee WITH its inline actions (Need / Want / Add note).
+    # A `notification` block would let Android auto-display it but SKIP the background
+    # handler entirely, which is why notifications "only showed when the app was open".
+    # Title/body ride inside data. High priority so FCM wakes the app promptly.
+    payload = {**data, 'title': str(title), 'body': str(body), 'channel': str(channel)}
     message = messaging.MulticastMessage(
         tokens=tokens,
-        notification=messaging.Notification(title=title, body=body),
-        data=data,
-        android=messaging.AndroidConfig(
-            priority='high',
-            notification=messaging.AndroidNotification(
-                channel_id=channel,
-                # Lets the app open the right screen when the notification is tapped.
-                click_action='OPEN_TRANSACTION',
-            ),
-        ),
+        data=payload,
+        android=messaging.AndroidConfig(priority='high'),
     )
 
     try:
