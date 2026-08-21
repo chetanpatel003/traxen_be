@@ -97,9 +97,13 @@ def find_account_by_hint(user, account_hint: str, sender: str, message: str = ''
 # Keyword -> (canonical category name, icon). First match wins. Shared source of
 # truth for keyword categorization from merchant/description text.
 CATEGORY_KEYWORDS = [
+    # Groceries is its own category (distinct from eating out) and must be matched
+    # BEFORE Food & Dining, since "grocery" also contains food-ish words.
+    (['grocery', 'groceries', 'supermarket', 'bigbasket', 'blinkit', 'zepto', 'dmart',
+      'jiomart', 'kirana', 'provision', 'vegetables', 'fruits', 'reliance fresh',
+      'more supermarket', 'nature basket', 'spencer'], 'Groceries', '🛒'),
     (['swiggy', 'zomato', 'restaurant', 'cafe', 'coffee', 'food', 'dominos', 'pizza',
-      'mcdonald', 'kfc', 'subway', 'dinner', 'lunch', 'breakfast', 'snack', 'grocery',
-      'groceries', 'bigbasket', 'blinkit', 'zepto', 'dmart'], 'Food & Dining', '🍽️'),
+      'mcdonald', 'kfc', 'subway', 'dinner', 'lunch', 'breakfast', 'snack'], 'Food & Dining', '🍽️'),
     (['uber', 'ola', 'rapido', 'fuel', 'petrol', 'diesel', 'metro', 'bus', 'taxi',
       'cab', 'auto', 'ride', 'flight', 'train', 'irctc', 'toll', 'parking'], 'Transportation', '🚗'),
     (['amazon', 'flipkart', 'myntra', 'ajio', 'shopping', 'mall', 'store', 'clothes',
@@ -194,12 +198,22 @@ def get_or_create_category(transaction_type: str, merchant: str = None, category
         merchant_lower = merchant.lower()
         category = None
         
+        # Groceries — checked BEFORE Food & Dining (supermarkets are not eating out)
+        if any(word in merchant_lower for word in ['grocery', 'groceries', 'supermarket', 'bigbasket',
+                                                   'blinkit', 'zepto', 'dmart', 'jiomart', 'kirana',
+                                                   'reliance fresh', 'more supermarket', 'spencer']):
+            category = Category.objects.get_or_create(
+                name='Groceries',
+                is_expense=True,
+                defaults={'description': 'Supermarkets, kirana, daily provisions', 'icon': '🛒'}
+            )[0]
+
         # Food & Dining
-        if any(word in merchant_lower for word in ['swiggy', 'zomato', 'restaurant', 'cafe', 'food', 'dominos', 'pizza', 'mcdonald', 'kfc', 'subway']):
+        elif any(word in merchant_lower for word in ['swiggy', 'zomato', 'restaurant', 'cafe', 'food', 'dominos', 'pizza', 'mcdonald', 'kfc', 'subway']):
             category = Category.objects.get_or_create(
                 name='Food & Dining',
                 is_expense=True,
-                defaults={'description': 'Restaurants, groceries, food delivery', 'icon': '🍽️'}
+                defaults={'description': 'Restaurants, cafes, food delivery', 'icon': '🍽️'}
             )[0]
         
         # Transportation

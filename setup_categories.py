@@ -14,11 +14,18 @@ from django.contrib.auth.models import User
 # Define comprehensive categories
 CATEGORIES = {
     # Expense Categories
+    'Groceries': {
+        'is_expense': True,
+        'icon': '🛒',
+        'description': 'Supermarkets, kirana, daily provisions',
+        'keywords': ['grocery', 'groceries', 'supermarket', 'bigbasket', 'blinkit', 'zepto',
+                     'dmart', 'jiomart', 'kirana', 'provision', 'vegetables', 'fruits']
+    },
     'Food & Dining': {
         'is_expense': True,
         'icon': '🍽️',
-        'description': 'Restaurants, groceries, food delivery',
-        'keywords': ['restaurant', 'food', 'zomato', 'swiggy', 'grocery', 'cafe', 'dining', 'meal']
+        'description': 'Restaurants, cafes, food delivery',
+        'keywords': ['restaurant', 'food', 'zomato', 'swiggy', 'cafe', 'dining', 'meal']
     },
     'Transportation': {
         'is_expense': True,
