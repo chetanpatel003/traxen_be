@@ -120,6 +120,22 @@ CATEGORY_KEYWORDS = [
 ]
 
 
+def global_category(name: str, icon: str = '', description: str = '') -> Category:
+    """Fetch (or create) a GLOBAL category by name.
+
+    Plain get_or_create(name=...) ignores the ``user`` column, so it can bind to some
+    other user's PRIVATE category of the same name — that user's category isn't
+    visible to anyone else, so the transaction would look uncategorised to its owner.
+    Auto-categorisation must always resolve to the shared (user=None) taxonomy.
+    """
+    cat = Category.objects.filter(name__iexact=name, is_expense=True, user__isnull=True).first()
+    if cat is None:
+        cat = Category.objects.create(
+            name=name, is_expense=True, user=None, icon=icon, description=description
+        )
+    return cat
+
+
 def categorize_from_text(text: str, is_expense: bool = True) -> Optional[Category]:
     """
     Derive a Category from free text (a description and/or merchant) via keyword
@@ -132,9 +148,7 @@ def categorize_from_text(text: str, is_expense: bool = True) -> Optional[Categor
     lowered = text.lower()
     for words, name, icon in CATEGORY_KEYWORDS:
         if any(word in lowered for word in words):
-            return Category.objects.get_or_create(
-                name=name, is_expense=True, defaults={'icon': icon}
-            )[0]
+            return global_category(name, icon)
     return None
 
 

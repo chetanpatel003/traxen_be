@@ -168,8 +168,7 @@ def _category_for_expense(description, exp):
     and a bank SMS for the same kind of spend land in the SAME category — which is
     what lets budget line items pick both up.
     """
-    from sms_parser.transaction_creator import categorize_from_text
-    from transaction.models import Category
+    from sms_parser.transaction_creator import categorize_from_text, global_category
 
     cat = categorize_from_text(description or '')
     if cat is None:
@@ -177,9 +176,7 @@ def _category_for_expense(description, exp):
         if sw_cat:
             cat = categorize_from_text(sw_cat)
     if cat is None:
-        cat = Category.objects.get_or_create(
-            name='General Expense', is_expense=True, defaults={'icon': '💰'}
-        )[0]
+        cat = global_category('General Expense', '💰')
     return cat
 
 
