@@ -97,27 +97,65 @@ def find_account_by_hint(user, account_hint: str, sender: str, message: str = ''
 # Keyword -> (canonical category name, icon). First match wins. Shared source of
 # truth for keyword categorization from merchant/description text.
 CATEGORY_KEYWORDS = [
-    # Groceries is its own category (distinct from eating out) and must be matched
-    # BEFORE Food & Dining, since "grocery" also contains food-ish words.
+    # ORDER MATTERS — first match wins, so the most specific categories come first.
+    # Keywords are matched on WORD BOUNDARIES (see _compiled_keywords), never as bare
+    # substrings: "Coca Cola" must not become Transportation because it contains "ola".
+    (['rent', 'landlord', 'lease', 'brokerage', 'maintenance charges', 'society charges'],
+     'Rent', '🏠'),
+    (['emi', 'loan', 'instalment', 'installment', 'mortgage', 'credit card bill',
+      'home loan', 'car loan', 'personal loan'], 'EMI', '💳'),
+    (['insurance', 'lic', 'mediclaim', 'policy premium', 'term plan'], 'Insurance', '🛡️'),
+    # Groceries before Food & Dining (a supermarket run is not eating out).
     (['grocery', 'groceries', 'supermarket', 'bigbasket', 'blinkit', 'zepto', 'dmart',
-      'jiomart', 'kirana', 'provision', 'vegetables', 'fruits', 'reliance fresh',
-      'more supermarket', 'nature basket', 'spencer'], 'Groceries', '🛒'),
+      'jiomart', 'grofers', 'instamart', 'kirana', 'provisions', 'vegetables', 'sabzi',
+      'fruits', 'milk', 'reliance fresh', 'more supermarket', 'nature basket',
+      'spencers', 'star bazaar'], 'Groceries', '🛒'),
     (['swiggy', 'zomato', 'restaurant', 'cafe', 'coffee', 'food', 'dominos', 'pizza',
-      'mcdonald', 'kfc', 'subway', 'dinner', 'lunch', 'breakfast', 'snack'], 'Food & Dining', '🍽️'),
+      'mcdonalds', 'kfc', 'subway', 'burger', 'starbucks', 'dhaba', 'bakery', 'biryani',
+      'dinner', 'lunch', 'breakfast', 'brunch', 'snacks', 'eating out', 'takeaway',
+      'zepto cafe'], 'Food & Dining', '🍽️'),
+    # Travel before Transportation: a flight/hotel is a trip, not a daily commute.
+    (['flight', 'airline', 'indigo', 'vistara', 'spicejet', 'airbnb', 'oyo',
+      'makemytrip', 'goibibo', 'yatra', 'irctc', 'holiday', 'vacation', 'trip',
+      'visa fee', 'passport'], 'Travel', '✈️'),
     (['uber', 'ola', 'rapido', 'fuel', 'petrol', 'diesel', 'metro', 'bus', 'taxi',
-      'cab', 'auto', 'ride', 'flight', 'train', 'irctc', 'toll', 'parking'], 'Transportation', '🚗'),
-    (['amazon', 'flipkart', 'myntra', 'ajio', 'shopping', 'mall', 'store', 'clothes',
-      'shoes', 'nykaa', 'meesho'], 'Shopping', '🛍️'),
-    (['electricity', 'water', 'gas', 'internet', 'broadband', 'wifi', 'mobile',
-      'recharge', 'bill', 'utility', 'rent', 'airtel', 'jio', 'vodafone', 'dth'], 'Bills & Utilities', '💡'),
-    (['netflix', 'prime', 'hotstar', 'spotify', 'movie', 'cinema', 'theatre', 'game',
-      'gaming', 'entertainment', 'bookmyshow', 'pvr'], 'Entertainment', '🎬'),
-    (['hospital', 'clinic', 'doctor', 'pharmacy', 'medicine', 'medical', 'health',
-      'gym', 'fitness', 'apollo', 'pharmeasy'], 'Healthcare', '🏥'),
-    (['groww', 'zerodha', 'upstox', 'mutual', 'sip', 'stock', 'investment', 'trading',
-      'nps', 'ppf'], 'Investment', '📈'),
-    (['school', 'college', 'course', 'tuition', 'udemy', 'coursera', 'education', 'exam'], 'Education', '📚'),
+      'cab', 'auto', 'fastag', 'toll', 'parking', 'train ticket'], 'Transportation', '🚗'),
+    (['electricity', 'water bill', 'gas cylinder', 'lpg', 'indane', 'internet',
+      'broadband', 'wifi', 'recharge', 'bill payment', 'utility', 'airtel', 'jio',
+      'vodafone', 'bsnl', 'dth', 'tata power', 'adani electricity'], 'Bills & Utilities', '💡'),
+    (['hospital', 'clinic', 'doctor', 'dentist', 'pharmacy', 'chemist', 'medicine',
+      'medical', 'mediplus', 'netmeds', 'pharmeasy', 'apollo', 'diagnostics',
+      'lab test', 'gym', 'fitness', 'yoga'], 'Healthcare', '🏥'),
+    (['school', 'college', 'tuition', 'coaching', 'course', 'udemy', 'coursera',
+      'education', 'exam fee', 'books', 'stationery'], 'Education', '📚'),
+    (['netflix', 'hotstar', 'spotify', 'prime video', 'movie', 'cinema', 'theatre',
+      'gaming', 'entertainment', 'bookmyshow', 'pvr', 'inox', 'concert'],
+     'Entertainment', '🎬'),
+    (['amazon', 'flipkart', 'myntra', 'ajio', 'shopping', 'mall', 'clothes', 'shoes',
+      'nykaa', 'meesho', 'electronics'], 'Shopping', '🛍️'),
+    (['groww', 'zerodha', 'upstox', 'mutual fund', 'sip', 'stocks', 'investment',
+      'trading', 'nps', 'ppf'], 'Investment', '📈'),
 ]
+
+# One compiled word-boundary regex per category, built once.
+_COMPILED_KEYWORDS = None
+
+
+def _compiled_keywords():
+    """Compile the keyword table into word-boundary regexes.
+
+    Substring matching produced silent mis-categorisation ("Coca Cola" and
+    "chocolate" -> Transportation via "ola"; "Bill Gates" -> Bills; "gossip" ->
+    Investment via "sip"). Anchoring on \\b fixes that while still supporting
+    multi-word phrases like "reliance fresh".
+    """
+    global _COMPILED_KEYWORDS
+    if _COMPILED_KEYWORDS is None:
+        _COMPILED_KEYWORDS = [
+            (re.compile(r'\b(?:%s)\b' % '|'.join(re.escape(w) for w in words), re.I), name, icon)
+            for words, name, icon in CATEGORY_KEYWORDS
+        ]
+    return _COMPILED_KEYWORDS
 
 
 def global_category(name: str, icon: str = '', description: str = '') -> Category:
@@ -145,9 +183,8 @@ def categorize_from_text(text: str, is_expense: bool = True) -> Optional[Categor
     """
     if not text:
         return None
-    lowered = text.lower()
-    for words, name, icon in CATEGORY_KEYWORDS:
-        if any(word in lowered for word in words):
+    for pattern, name, icon in _compiled_keywords():
+        if pattern.search(text):
             return global_category(name, icon)
     return None
 

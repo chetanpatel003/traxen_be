@@ -14,6 +14,24 @@ from django.contrib.auth.models import User
 # Define comprehensive categories
 CATEGORIES = {
     # Expense Categories
+    'Rent': {
+        'is_expense': True,
+        'icon': '🏠',
+        'description': 'House rent, lease, society maintenance',
+        'keywords': ['rent', 'landlord', 'lease', 'maintenance charges']
+    },
+    'EMI': {
+        'is_expense': True,
+        'icon': '💳',
+        'description': 'Loan and credit-card instalments',
+        'keywords': ['emi', 'loan', 'instalment', 'installment', 'mortgage']
+    },
+    'Insurance': {
+        'is_expense': True,
+        'icon': '🛡️',
+        'description': 'Life, health and vehicle insurance',
+        'keywords': ['insurance', 'lic', 'mediclaim', 'term plan']
+    },
     'Groceries': {
         'is_expense': True,
         'icon': '🛒',
