@@ -8,9 +8,17 @@ from sms_parser.learning_system import get_learning_system
 from transaction.models import UserMerchantMapping, Merchant, Category
 
 
+RAW_MERCHANT = 'SWIGGY BANGALORE'
+# Mappings are stored AND looked up under the normalized merchant name, so that
+# "SWIGGY BANGALORE" / "Swiggy Bangalore" resolve to the same mapping. Fixtures
+# created directly via the ORM must therefore use the normalized form — going
+# through record_correction() normalizes for you.
+STORED_MERCHANT = Merchant.normalize_name(RAW_MERCHANT)   # 'swiggy bangalore'
+
+
 class LearningSystemTestCase(TestCase):
     """Test MerchantLearningSystem logic"""
-    
+
     def setUp(self):
         """Set up test fixtures"""
         self.user = User.objects.create_user(
@@ -44,7 +52,7 @@ class LearningSystemTestCase(TestCase):
         self.assertIsNotNone(mapping)
         self.assertEqual(mapping.user, self.user)
         self.assertEqual(mapping.sms_sender, 'HDFCBK')
-        self.assertEqual(mapping.original_merchant, 'SWIGGY BANGALORE')
+        self.assertEqual(mapping.original_merchant, STORED_MERCHANT)  # stored normalized
         self.assertEqual(mapping.corrected_merchant, self.merchant)
         self.assertEqual(mapping.category, self.category)
         self.assertEqual(mapping.confirmation_count, 1)
@@ -93,7 +101,7 @@ class LearningSystemTestCase(TestCase):
         UserMerchantMapping.objects.create(
             user=self.user,
             sms_sender='HDFCBK',
-            original_merchant='SWIGGY BANGALORE',
+            original_merchant=STORED_MERCHANT,
             corrected_merchant=self.merchant,
             category=self.category,
             confirmation_count=3,
@@ -113,8 +121,11 @@ class LearningSystemTestCase(TestCase):
             parsed_data=parsed_data
         )
         
-        self.assertEqual(updated_data['merchant'], self.merchant)
-        self.assertEqual(updated_data['category'], self.category)
+        # parsed_data carries pipeline STRINGS; the ORM objects come as *_obj.
+        self.assertEqual(updated_data['merchant'], self.merchant.display_name)
+        self.assertEqual(updated_data['merchant_obj'], self.merchant)
+        self.assertEqual(updated_data['category'], self.category.name)
+        self.assertEqual(updated_data['category_obj'], self.category)
         self.assertGreater(updated_data['confidence'], 0.7)
         self.assertTrue(updated_data.get('learning_applied'))
         self.assertTrue(updated_data.get('learning_auto_applied'))
@@ -125,7 +136,7 @@ class LearningSystemTestCase(TestCase):
         UserMerchantMapping.objects.create(
             user=self.user,
             sms_sender='HDFCBK',
-            original_merchant='SWIGGY BANGALORE',
+            original_merchant=STORED_MERCHANT,
             corrected_merchant=self.merchant,
             category=self.category,
             confirmation_count=1,
@@ -145,8 +156,10 @@ class LearningSystemTestCase(TestCase):
             parsed_data=parsed_data
         )
         
-        # Should boost confidence but not auto-apply
-        self.assertGreater(updated_data['confidence'], 0.7)
+        # The mapping is applied, but confidence is only boosted once the mapping
+        # has been confirmed enough times to earn auto-apply.
+        self.assertEqual(updated_data['merchant'], self.merchant.display_name)
+        self.assertEqual(updated_data['confidence'], 0.7)   # unchanged
         self.assertTrue(updated_data.get('learning_applied'))
         self.assertFalse(updated_data.get('learning_auto_applied'))
     
@@ -156,21 +169,59 @@ class LearningSystemTestCase(TestCase):
         UserMerchantMapping.objects.create(
             user=self.user,
             sms_sender='HDFCBK',
-            original_merchant='SWIGGY BANGALORE',
+            original_merchant=STORED_MERCHANT,
             corrected_merchant=self.merchant,
             category=self.category,
             confirmation_count=2,
             auto_apply=False
         )
         
-        boost = self.learning_system.get_confidence_boost(
+        # Not yet auto-applying (2 confirmations) -> no boost is earned.
+        self.assertEqual(
+            self.learning_system.get_confidence_boost(
+                user=self.user, sms_sender='HDFCBK', merchant_name=RAW_MERCHANT),
+            0.0,
+        )
+
+        # Once it auto-applies, the boost kicks in.
+        UserMerchantMapping.objects.filter(user=self.user).update(
+            confirmation_count=3, auto_apply=True)
+        self.assertGreater(
+            self.learning_system.get_confidence_boost(
+                user=self.user, sms_sender='HDFCBK', merchant_name=RAW_MERCHANT),
+            0,
+        )
+    
+    def test_record_then_apply_round_trip(self):
+        """The real production path: corrections recorded through record_correction()
+        must be found by apply_learned_mappings() — and casing must not matter."""
+        for _ in range(3):                      # 3 confirmations -> auto-apply
+            self.learning_system.record_correction(
+                user=self.user,
+                sms_sender='HDFCBK',
+                original_merchant=RAW_MERCHANT,
+                corrected_merchant=self.merchant,
+                category=self.category
+            )
+
+        updated = self.learning_system.apply_learned_mappings(
             user=self.user,
             sms_sender='HDFCBK',
-            merchant_name='SWIGGY BANGALORE'
+            parsed_data={'merchant': RAW_MERCHANT, 'amount': 500,
+                         'type': 'expense', 'confidence': 0.7}
         )
-        
-        self.assertGreater(boost, 0)
-    
+        self.assertEqual(updated['merchant'], self.merchant.display_name)
+        self.assertEqual(updated['merchant_obj'], self.merchant)
+        self.assertGreater(updated['confidence'], 0.7)
+        self.assertTrue(updated.get('learning_auto_applied'))
+
+        # A different casing of the same merchant hits the SAME mapping.
+        self.assertGreater(
+            self.learning_system.get_confidence_boost(
+                user=self.user, sms_sender='HDFCBK', merchant_name='Swiggy Bangalore'),
+            0,
+        )
+
     def test_get_user_mappings(self):
         """Test retrieving user mappings"""
         # Create multiple mappings
