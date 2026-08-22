@@ -165,3 +165,67 @@ class ResponseReflectsDerivedCategoryTest(TestCase):
         category = response.data.get('category')
         name = category.get('name') if isinstance(category, dict) else category
         self.assertEqual(name, 'Food & Dining')                          # and returned
+
+
+class ResetToDefaultWhenUndeterminedTest(TestCase):
+    """Re-describing a transaction must not leave the OLD description's category behind.
+
+    Renaming "icecream" to "football" used to keep Food & Dining, because a non-match
+    left the row untouched. A stale label is worse than an honest "General Expense".
+    """
+
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.user = User.objects.create_user('renamer', password='x')
+        self.general = Category.objects.create(name='General Expense', is_expense=True)
+        self.food = Category.objects.create(name='Food & Dining', is_expense=True)
+        self.txn = Transaction.objects.create(
+            user=self.user, category=self.general, transaction_type='expense',
+            amount=Decimal('120.00'), description='Swish', merchant_raw='Swish',
+            date='2026-08-22',
+        )
+
+    def patch(self, payload):
+        request = self.factory.patch(f'/api/transactions/{self.txn.id}/', payload, format='json')
+        force_authenticate(request, user=self.user)
+        TransactionViewSet.as_view({'patch': 'partial_update'})(request, pk=self.txn.id)
+        self.txn.refresh_from_db()
+
+    def test_icecream_then_football(self):
+        """The exact sequence reported: icecream -> Food & Dining, football -> Sports."""
+        self.patch({'description': 'icecream', 'category_id': self.general.id})
+        self.assertEqual(self.txn.category.name, 'Food & Dining')
+        self.patch({'description': 'football', 'category_id': self.txn.category_id})
+        self.assertEqual(self.txn.category.name, 'Sports')
+
+    def test_unmatched_new_description_falls_back_to_default(self):
+        self.patch({'description': 'icecream', 'category_id': self.general.id})
+        self.assertEqual(self.txn.category.name, 'Food & Dining')
+        self.patch({'description': 'qqq zzz nothing', 'category_id': self.txn.category_id})
+        self.assertEqual(self.txn.category.name, 'General Expense')
+
+    def test_the_merchant_cannot_override_a_new_description(self):
+        """merchant_raw 'Swish' matches Food & Dining; the typed word must still win."""
+        self.patch({'description': 'football', 'category_id': self.general.id})
+        self.assertEqual(self.txn.category.name, 'Sports')
+
+    def test_income_falls_back_to_other_income(self):
+        Category.objects.create(name='Other Income', is_expense=False)
+        self.txn.transaction_type = 'income'
+        self.txn.save()
+        self.patch({'description': 'qqq zzz nothing', 'category_id': self.general.id})
+        self.assertEqual(self.txn.category.name, 'Other Income')
+
+    def test_an_unchanged_description_still_never_resets(self):
+        """Editing only the amount must not wipe a category down to the default."""
+        self.txn.category = self.food
+        self.txn.description = 'qqq zzz nothing'
+        self.txn.save()
+        self.patch({'description': 'qqq zzz nothing', 'category_id': self.food.id,
+                    'amount': '99.00'})
+        self.assertEqual(self.txn.category.name, 'Food & Dining')
+
+    def test_a_deliberate_category_choice_survives_an_unmatched_description(self):
+        sports = Category.objects.create(name='Sports', is_expense=True, user=self.user)
+        self.patch({'description': 'qqq zzz nothing', 'category_id': sports.id})
+        self.assertEqual(self.txn.category.name, 'Sports')

@@ -138,6 +138,12 @@ CATEGORY_KEYWORDS = [
     (['hospital', 'clinic', 'doctor', 'dentist', 'pharmacy', 'chemist', 'medicine',
       'medical', 'mediplus', 'netmeds', 'pharmeasy', 'apollo', 'diagnostics',
       'lab test', 'gym', 'fitness', 'yoga'], 'Healthcare', '🏥'),
+    # Sports before Entertainment: a match ticket or a turf booking is sport, not cinema.
+    (['football', 'cricket', 'badminton', 'tennis', 'basketball', 'volleyball',
+      'squash', 'snooker', 'billiards', 'bowling', 'skating', 'swimming', 'turf',
+      'sports', 'stadium', 'golf', 'gokart', 'go kart', 'karting', 'archery',
+      'boxing', 'karate', 'martial arts', 'marathon', 'trampoline', 'paintball',
+      'racquet', 'racket', 'sportswear', 'decathlon'], 'Sports', '🏅'),
     (['school', 'college', 'tuition', 'coaching', 'course', 'udemy', 'coursera',
       'education', 'exam fee', 'books', 'stationery'], 'Education', '📚'),
     (['netflix', 'hotstar', 'spotify', 'prime video', 'movie', 'cinema', 'theatre',
@@ -234,6 +240,22 @@ def global_category(name: str, icon: str = '', description: str = '') -> Categor
             name=name, is_expense=True, user=None, icon=icon, description=description
         )
     return cat
+
+
+def default_category(transaction_type: str = 'expense') -> Category:
+    """The "we could not tell" category for a transaction type.
+
+    Used when a re-described transaction no longer matches anything: the old category
+    described the OLD description and is now simply wrong, so falling back here is more
+    honest than leaving a stale label in place.
+    """
+    is_expense = (transaction_type == 'expense')
+    return Category.objects.get_or_create(
+        name='General Expense' if is_expense else 'Other Income',
+        is_expense=is_expense,
+        defaults={'description': f'Auto-created category for {transaction_type}',
+                  'icon': '💰' if is_expense else '💵'},
+    )[0]
 
 
 def _compiled_prefixes():

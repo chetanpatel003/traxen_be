@@ -475,16 +475,29 @@ class TransactionViewSet(viewsets.ModelViewSet):
         if not description_changed and old_category and not is_placeholder_category(old_category):
             return
         try:
-            from sms_parser.transaction_creator import categorize_from_text
-            parts = [
-                instance.description or '',
+            from sms_parser.transaction_creator import categorize_from_text, default_category
+            is_expense = (instance.transaction_type == 'expense')
+            merchant_text = ' '.join(p for p in [
                 instance.merchant_raw or '',
                 instance.merchant.display_name if instance.merchant else '',
-            ]
-            cat = categorize_from_text(
-                ' '.join(p for p in parts if p),
-                is_expense=(instance.transaction_type == 'expense'),
-            )
+            ] if p)
+
+            if description_changed:
+                # The user has just told us what this is, so their words decide — the
+                # merchant must not override them (re-describing a Swiggy charge as
+                # "football" should not stay Food & Dining because of the payee).
+                cat = categorize_from_text(instance.description or '', is_expense=is_expense)
+                # Nothing matched: the previous category described the OLD description and
+                # is now stale, so fall back to the default rather than leave it wrong.
+                if cat is None:
+                    cat = default_category(instance.transaction_type)
+            else:
+                # Only improving a placeholder on an unrelated edit — the merchant is fair
+                # game here, and a non-match leaves the row untouched.
+                cat = categorize_from_text(
+                    ' '.join(p for p in [instance.description or '', merchant_text] if p),
+                    is_expense=is_expense,
+                )
             if cat and cat.id != instance.category_id:
                 instance.category = cat
                 instance.save(update_fields=['category', 'updated_at'])
