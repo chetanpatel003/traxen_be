@@ -46,6 +46,9 @@ class BatchSMSProcessor:
     RATE_LIMIT_WINDOW = 3600  # 1 hour in seconds
     MAX_SYNCS_PER_WINDOW = 100  # Increased for development/testing
     DUPLICATE_CHECK_WINDOW_DAYS = 60  # Check for duplicates in last 60 days
+    # Same sender+body arriving again within this window is the SAME SMS reported by
+    # two capture paths (their timestamps differ by a second), not a repeat event.
+    DUPLICATE_NEAR_WINDOW_MINUTES = 15
     
     def __init__(self, user: User, use_llm: bool = True):
         """
@@ -78,8 +81,13 @@ class BatchSMSProcessor:
         Returns:
             SHA256 hash string
         """
-        # Create unique string from SMS attributes
-        unique_string = f"{sender}|{message}|{timestamp.isoformat()}"
+        # The timestamp is deliberately EXCLUDED. The same SMS can be delivered by two
+        # capture paths (the background broadcast receiver and the in-app inbox sync)
+        # whose timestamps differ by a second or two — including it made the hashes
+        # differ, so dedup missed and duplicate transactions were created.
+        # Bank SMS carry unique reference numbers, so an identical body from the same
+        # sender is the same message, not a coincidence.
+        unique_string = f"{sender}|{message}"
         return hashlib.sha256(unique_string.encode('utf-8')).hexdigest()
     
     def check_duplicate(self, sms_hash: str, sender: str, message: str, timestamp: datetime) -> bool:
@@ -104,9 +112,9 @@ class BatchSMSProcessor:
         if cache.get(cache_key):
             return True
         
-        # Strategy 2: Check database for exact match in recent window
+        # Strategy 2: exact match (same sender, body AND timestamp) in the long window.
         cutoff_date = timezone.now() - timedelta(days=self.DUPLICATE_CHECK_WINDOW_DAYS)
-        
+
         exists = SMSMessage.objects.filter(
             user=self.user,
             sender=sender,
@@ -114,7 +122,21 @@ class BatchSMSProcessor:
             received_at=timestamp,
             received_at__gte=cutoff_date
         ).exists()
-        
+
+        # Strategy 3: same sender+body seen very recently, with a slightly DIFFERENT
+        # timestamp. That is the double-capture case (background receiver + in-app
+        # sync reporting the same SMS a second apart), which strategy 2 misses because
+        # it requires an exact timestamp match. Scoped to a short window so a genuinely
+        # repeated identical alert hours later is still recorded.
+        if not exists:
+            near_cutoff = timezone.now() - timedelta(minutes=self.DUPLICATE_NEAR_WINDOW_MINUTES)
+            exists = SMSMessage.objects.filter(
+                user=self.user,
+                sender=sender,
+                message_body=message,
+                created_at__gte=near_cutoff,
+            ).exists()
+
         if exists:
             # Cache this hash for future checks (1 hour TTL)
             cache.set(cache_key, True, timeout=3600)
