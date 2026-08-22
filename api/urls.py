@@ -9,6 +9,7 @@ from . import learning_views
 from . import analytics_views
 from . import initial_sync_views
 from . import money_views
+from . import profile_views
 
 router = DefaultRouter()
 router.register(r'accounts', views.AccountViewSet)
@@ -45,6 +46,10 @@ urlpatterns = [
     path('cash/categories/', money_views.cash_categories_view, name='cash-categories'),
     path('cash/categories/<int:pk>/', money_views.cash_category_detail_view,
          name='cash-category-detail'),
+
+    # Manual balance correction — records the delta as an adjustment transaction.
+    path('accounts/<int:pk>/adjust-balance/', profile_views.adjust_balance_view,
+         name='account-adjust-balance'),
     
     # Authentication endpoints
     path('auth/signup/', auth_views.signup_view, name='signup'),
@@ -54,6 +59,8 @@ urlpatterns = [
     path('auth/complete-profile/', auth_views.complete_profile_view, name='complete-profile'),
     path('auth/delete-account/', auth_views.delete_account_view, name='delete-account'),
     path('auth/profile/<int:user_id>/', auth_views.get_profile_view, name='get-profile'),
+    # Self-profile for Settings — keyed on the token, not a user_id in the URL.
+    path('auth/me/', profile_views.me_view, name='auth-me'),
     path('auth/verify-code/', auth_views.verify_code_view, name='verify-code'),
     path('auth/refresh-token/', auth_views.refresh_token_view, name='refresh-token'),
     
