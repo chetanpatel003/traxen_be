@@ -101,11 +101,36 @@ CATEGORY_KEYWORDS = [
     # ORDER MATTERS — first match wins, so the most specific categories come first.
     # Keywords are matched on WORD BOUNDARIES (see _compiled_keywords), never as bare
     # substrings: "Coca Cola" must not become Transportation because it contains "ola".
-    (['rent', 'landlord', 'lease', 'brokerage', 'maintenance charges', 'society charges'],
+    # "kiraya" means BOTH rent and fare, so a fare paired with a vehicle is matched
+    # before Rent gets a chance at the bare word.
+    (['auto kiraya', 'rickshaw kiraya', 'riksha kiraya', 'bus kiraya', 'taxi kiraya',
+      'cab kiraya', 'gaadi kiraya', 'train kiraya', 'bus ka kiraya', 'auto ka kiraya',
+      'ऑटो किराया', 'बस किराया'], 'Transportation', '🚗'),
+    # Rent first — for a bachelor in a tier-2/3 city, PG/hostel rent is the anchor
+    # expense, and "kiraya" is far more likely than "rent".
+    (['rent', 'landlord', 'lease', 'brokerage', 'maintenance charges', 'society charges',
+      'kiraya', 'kiraaya', 'kirya', 'makan kiraya', 'ghar ka kiraya', 'room rent',
+      'flat rent', 'pg rent', 'pg', 'paying guest', 'hostel', 'mess and pg',
+      'किराया', 'मकान', 'घर का किराया'],
      'Rent', '🏠'),
     (['emi', 'loan', 'instalment', 'installment', 'mortgage', 'credit card bill',
       'home loan', 'car loan', 'personal loan'], 'EMI', '💳'),
     (['insurance', 'lic', 'mediclaim', 'policy premium', 'term plan'], 'Insurance', '🛡️'),
+    # A COOKED DISH outranks its raw ingredients — checked BEFORE Groceries so
+    # "paratha aaloo" is a meal, not a potato purchase. Staple words (aloo, doodh,
+    # atta) live in Groceries below; only prepared dishes belong here.
+    (['paratha', 'parantha', 'parotha', 'roti', 'chapati', 'chapathi', 'naan',
+      'kulcha', 'bhature', 'chole', 'chhole', 'rajma', 'kadhi', 'biryani', 'pulao',
+      'pulav', 'dosa', 'idli', 'vada', 'samosa', 'kachori', 'poha', 'upma',
+      'pakora', 'pakoda', 'bhaji', 'pav bhaji', 'misal', 'momos', 'chowmein',
+      'chaumin', 'manchurian', 'thali', 'khana', 'khaana', 'nashta', 'nasta',
+      'naashta', 'mess', 'mess bill', 'tiffin', 'canteen', 'dhaba', 'nukkad',
+      'tapri', 'chaiwala', 'chai wala', 'khana peena', 'halwa', 'mithai', 'laddu',
+      'ladoo', 'jalebi', 'rasgulla', 'gulab jamun', 'barfi', 'kulfi', 'lassi',
+      'chaas', 'sharbat', 'thandai', 'nimbu pani', 'chaat', 'pani puri', 'pav',
+      'vada pav', 'shawarma',
+      'पराठा', 'रोटी', 'खाना', 'नाश्ता', 'मिठाई', 'बिरयानी', 'समोसा',
+      'छोले', 'राजमा', 'लस्सी'], 'Food & Dining', '🍽️'),
     # Groceries before Food & Dining (a supermarket run is not eating out).
     # Staples you BUY are groceries; prepared dishes you EAT are Food & Dining.
     (['grocery', 'groceries', 'supermarket', 'bigbasket', 'blinkit', 'zepto', 'dmart',
@@ -116,7 +141,18 @@ CATEGORY_KEYWORDS = [
       'cooking oil', 'ghee', 'butter', 'curd', 'paneer', 'cheese', 'chips', 'biscuit',
       'biscuits', 'namkeen', 'cereal', 'oats', 'maggi', 'noodles', 'spices', 'masala',
       'onion', 'potato', 'tomato', 'chocolate', 'detergent', 'shampoo', 'soap', 'toothpaste',
-      'household', 'toiletries'], 'Groceries', '🛒'),
+      'household', 'toiletries',
+      # Hinglish staples. Spellings vary wildly by person, so common transliterations
+      # are listed side by side (aloo/aaloo/alu, sabzi/sabji/subzi).
+      'aloo', 'aaloo', 'alu', 'pyaz', 'pyaaz', 'pyas', 'tamatar', 'timatar',
+      'sabzi', 'sabji', 'subzi', 'subji', 'sabzi mandi',
+      'doodh', 'dudh', 'anda', 'ande', 'anday', 'chawal', 'chaawal',
+      'daal', 'aata', 'maida', 'suji', 'sooji', 'besan', 'poha',
+      'cheeni', 'chini', 'namak', 'haldi', 'mirch', 'jeera', 'dhaniya',
+      'adrak', 'lehsun', 'nimbu', 'kela', 'seb', 'phal', 'fal',
+      'dahi', 'makhan', 'rashan', 'ration', 'kirana store', 'kiryana',
+      'सब्जी', 'दूध', 'आलू', 'प्याज', 'चावल', 'आटा', 'दाल', 'चीनी', 'नमक',
+      'अंडा', 'पनीर', 'दही', 'राशन', 'किराना'], 'Groceries', '🛒'),
     (['swiggy', 'zomato', 'restaurant', 'cafe', 'coffee', 'food', 'dominos', 'pizza',
       'mcdonalds', 'kfc', 'subway', 'burger', 'starbucks', 'dhaba', 'bakery', 'biryani',
       'dinner', 'lunch', 'breakfast', 'brunch', 'snacks', 'eating out', 'takeaway',
@@ -125,19 +161,33 @@ CATEGORY_KEYWORDS = [
       'sandwich', 'roll', 'shawarma', 'thali', 'meal', 'meals', 'tiffin', 'canteen',
       'cheesecake', 'pastry', 'dessert', 'ice cream', 'icecream', 'cake', 'donut',
       'juice', 'shake', 'smoothie', 'chai', 'pub',
-      'swish', 'eatclub', 'faasos', 'behrouz', 'ovenstory', 'box8'], 'Food & Dining', '🍽️'),
+      'swish', 'eatclub', 'faasos', 'behrouz', 'ovenstory', 'box8',
+      # Hinglish. "mess" is the standard word for a bachelor's monthly food plan.
+      'चाय'], 'Food & Dining', '🍽️'),
     # Travel before Transportation: a flight/hotel is a trip, not a daily commute.
     (['flight', 'airline', 'indigo', 'vistara', 'spicejet', 'airbnb', 'oyo',
       'makemytrip', 'goibibo', 'yatra', 'irctc', 'holiday', 'vacation', 'trip',
       'visa fee', 'passport'], 'Travel', '✈️'),
     (['uber', 'ola', 'rapido', 'fuel', 'petrol', 'diesel', 'metro', 'bus', 'taxi',
-      'cab', 'auto', 'fastag', 'toll', 'parking', 'train ticket'], 'Transportation', '🚗'),
+      'cab', 'auto', 'fastag', 'toll', 'parking', 'train ticket',
+      'rickshaw', 'riksha', 'ricksha', 'e rickshaw', 'tempo', 'sharing auto',
+      'gaadi', 'gadi', 'scooty', 'scooter', 'bike', 'cng', 'challan',
+      'petrol pump', 'diesel pump', 'puncture', 'servicing',
+      'ऑटो', 'रिक्शा', 'बस', 'पेट्रोल', 'गाड़ी'], 'Transportation', '🚗'),
     (['electricity', 'water bill', 'gas cylinder', 'lpg', 'indane', 'internet',
       'broadband', 'wifi', 'recharge', 'bill payment', 'utility', 'airtel', 'jio',
-      'vodafone', 'bsnl', 'dth', 'tata power', 'adani electricity'], 'Bills & Utilities', '💡'),
+      'vodafone', 'bsnl', 'dth', 'tata power', 'adani electricity',
+      # "light bill" is the everyday Indian term for the electricity bill.
+      'bijli', 'bijlee', 'bijli bill', 'light bill', 'paani bill', 'pani bill',
+      'cylinder', 'silinder', 'gas cylinder', 'data pack', 'net pack',
+      'mobile recharge', 'balance recharge',
+      'बिजली', 'पानी का बिल', 'गैस', 'सिलेंडर', 'रिचार्ज'], 'Bills & Utilities', '💡'),
     (['hospital', 'clinic', 'doctor', 'dentist', 'pharmacy', 'chemist', 'medicine',
       'medical', 'mediplus', 'netmeds', 'pharmeasy', 'apollo', 'diagnostics',
-      'lab test', 'gym', 'fitness', 'yoga'], 'Healthcare', '🏥'),
+      'lab test', 'gym', 'fitness', 'yoga',
+      'dawa', 'dawai', 'davai', 'dava', 'davakhana', 'dawa khana',
+      'checkup', 'jaanch', 'operation', 'injection',
+      'दवा', 'दवाई', 'डॉक्टर', 'अस्पताल'], 'Healthcare', '🏥'),
     # Sports before Entertainment: a match ticket or a turf booking is sport, not cinema.
     (['football', 'cricket', 'badminton', 'tennis', 'basketball', 'volleyball',
       'squash', 'snooker', 'billiards', 'bowling', 'skating', 'swimming', 'turf',
@@ -145,14 +195,27 @@ CATEGORY_KEYWORDS = [
       'boxing', 'karate', 'martial arts', 'marathon', 'trampoline', 'paintball',
       'racquet', 'racket', 'sportswear', 'decathlon'], 'Sports', '🏅'),
     (['school', 'college', 'tuition', 'coaching', 'course', 'udemy', 'coursera',
-      'education', 'exam fee', 'books', 'stationery'], 'Education', '📚'),
+      'education', 'exam fee', 'books', 'stationery',
+      # Deliberately NOT a bare "fee"/"fees": bank SMS are full of processing and
+      # late fees, which would all land in Education.
+      'school fees', 'college fees', 'tuition fees', 'coaching fees', 'admission',
+      'kitab', 'kitaab', 'notebook', 'padhai', 'form fee',
+      'फीस', 'किताब', 'पढ़ाई', 'कोचिंग'], 'Education', '📚'),
     (['netflix', 'hotstar', 'spotify', 'prime video', 'movie', 'cinema', 'theatre',
       'gaming', 'entertainment', 'bookmyshow', 'pvr', 'inox', 'concert'],
      'Entertainment', '🎬'),
     (['amazon', 'flipkart', 'myntra', 'ajio', 'shopping', 'mall', 'clothes', 'shoes',
-      'nykaa', 'meesho', 'electronics'], 'Shopping', '🛍️'),
+      'nykaa', 'meesho', 'electronics',
+      'kapde', 'kapda', 'kapdey', 'chappal', 'joota', 'jute', 'jooti',
+      'shirt', 'pant', 'jeans', 'kurta', 'saree', 'sari', 'charger', 'earphone',
+      'कपड़े', 'जूता', 'चप्पल'], 'Shopping', '🛍️'),
     (['groww', 'zerodha', 'upstox', 'mutual fund', 'sip', 'stocks', 'investment',
-      'trading', 'nps', 'ppf'], 'Investment', '📈'),
+      'trading', 'nps', 'ppf', 'निवेश'], 'Investment', '📈'),
+    # Money lent, borrowed or sent home — not spending. "udhar" showed up in real
+    # data with no category at all.
+    (['udhar', 'udhaar', 'udhari', 'lena dena', 'paisa bheja', 'paise bheje',
+      'ghar bheja', 'transfer', 'wapas kiya', 'lauta diya',
+      'उधार', 'पैसे भेजे', 'ट्रांसफर'], 'Transfer', '💸'),
 ]
 
 # Bank SMS TRUNCATE the merchant to ~11 characters, which defeats whole-word matching:
@@ -194,18 +257,45 @@ _COMPILED_KEYWORDS = None
 _COMPILED_PREFIXES = None
 
 
+# Devanagari letters (consonants + independent vowels) vs combining vowel signs.
+# `\b` CANNOT be used on Devanagari: a matra such as "ू" is a combining mark, which
+# Python does not count as a word character, so \bआलू\b never matches. These ranges give
+# a proper boundary instead — a following LETTER blocks the match (आलू must not fire on
+# आलूबुखारा, दाल must not fire on दालचीनी) while a following MATRA does not, so an
+# inflected form like दालें still matches.
+_DEV_LETTER = r'ऄ-हक़-य़'
+_DEV_MATRA = r'ा-्॑-ॗॢ-ॣ'
+_DEVANAGARI = re.compile(r'[ऀ-ॿ]')
+
+
+# A few keywords are right in this audience's vocabulary but wrong in bank boilerplate.
+# "auto" is a rickshaw when a user types it and a mandate when a bank does.
+_NEGATIVE_CONTEXT = {
+    'auto': r'(?!\s*(?:debit|pay|payment|renew|renewal|credit|sweep))',
+}
+
+
+def _bounded(word: str) -> str:
+    """Wrap one keyword in the right boundary for its script."""
+    if _DEVANAGARI.search(word):
+        return (r'(?<![' + _DEV_LETTER + _DEV_MATRA + r'])'
+                + re.escape(word) + r'(?![' + _DEV_LETTER + r'])')
+    return r'\b' + re.escape(word) + r'\b' + _NEGATIVE_CONTEXT.get(word.lower(), '')
+
+
 def _compiled_keywords():
-    """Compile the keyword table into word-boundary regexes.
+    """Compile the keyword table into boundary-anchored regexes.
 
     Substring matching produced silent mis-categorisation ("Coca Cola" and
     "chocolate" -> Transportation via "ola"; "Bill Gates" -> Bills; "gossip" ->
-    Investment via "sip"). Anchoring on \\b fixes that while still supporting
-    multi-word phrases like "reliance fresh".
+    Investment via "sip"). Anchoring fixes that while still supporting multi-word
+    phrases like "reliance fresh". Each keyword carries its OWN boundary because the
+    two scripts need different ones.
     """
     global _COMPILED_KEYWORDS
     if _COMPILED_KEYWORDS is None:
         _COMPILED_KEYWORDS = [
-            (re.compile(r'\b(?:%s)\b' % '|'.join(re.escape(w) for w in words), re.I), name, icon)
+            (re.compile('|'.join(_bounded(w) for w in words), re.I | re.U), name, icon)
             for words, name, icon in CATEGORY_KEYWORDS
         ]
     return _COMPILED_KEYWORDS

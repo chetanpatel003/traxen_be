@@ -134,3 +134,85 @@ class EverydayDescriptionTest(TestCase):
             ('atta rice and dal', 'Groceries'),
         ]:
             self.assertCategory(text, expected)
+
+
+class HinglishTest(TestCase):
+    """Tier-2/3 users describe spend in Hinglish, not English.
+
+    Transliteration is inconsistent (aloo / aaloo / alu, sabzi / sabji / subzi), so the
+    common spellings are all listed rather than assuming one.
+    """
+
+    def assertCategory(self, text, expected):
+        cat = categorize_from_text(text)
+        self.assertIsNotNone(cat, f'{text!r} matched nothing (expected {expected})')
+        self.assertEqual(cat.name, expected, f'{text!r} -> {cat.name} (expected {expected})')
+
+    def test_a_cooked_dish_outranks_its_raw_ingredients(self):
+        """"paratha aaloo" is a meal, not a potato purchase."""
+        for text in ['paratha aaloo', 'aloo paratha', 'aaloo parantha', 'chole bhature',
+                     'rajma chawal', 'dosa sambhar']:
+            self.assertCategory(text, 'Food & Dining')
+        for text in ['aaloo pyaz tamatar', 'doodh aur anda', 'sabzi lai', 'atta chawal daal']:
+            self.assertCategory(text, 'Groceries')
+
+    def test_spelling_variants_all_resolve(self):
+        for text in ['aloo', 'aaloo', 'alu liya']:
+            self.assertCategory(text, 'Groceries')
+        for text in ['sabzi', 'sabji', 'subzi', 'subji']:
+            self.assertCategory(text, 'Groceries')
+
+    def test_bachelor_staples(self):
+        for text, expected in [
+            ('mess bill', 'Food & Dining'),
+            ('nashta kiya', 'Food & Dining'),
+            ('chai samosa', 'Food & Dining'),
+            ('pg ka kiraya', 'Rent'),
+            ('room rent diya', 'Rent'),
+            ('hostel fees', 'Rent'),
+            ('bijli bill', 'Bills & Utilities'),
+            ('light bill bhara', 'Bills & Utilities'),
+            ('cylinder liya', 'Bills & Utilities'),
+            ('petrol dalwaya', 'Transportation'),
+            ('dawai li', 'Healthcare'),
+            ('coaching fees', 'Education'),
+            ('kapde liye', 'Shopping'),
+            ('udhar diya', 'Transfer'),
+        ]:
+            self.assertCategory(text, expected)
+
+    def test_kiraya_means_both_rent_and_fare(self):
+        """A fare paired with a vehicle must beat the bare word."""
+        for text in ['rickshaw kiraya', 'auto ka kiraya', 'bus kiraya']:
+            self.assertCategory(text, 'Transportation')
+        for text in ['ghar ka kiraya', 'makan kiraya', 'kiraya diya']:
+            self.assertCategory(text, 'Rent')
+
+    def test_devanagari_matches_despite_matras(self):
+        """`\\b` cannot be used on Devanagari — a matra is not a word character."""
+        for text, expected in [
+            ('आलू प्याज', 'Groceries'),
+            ('पराठा खाया', 'Food & Dining'),
+            ('दूध लिया', 'Groceries'),
+            ('बिजली का बिल', 'Bills & Utilities'),
+            ('किराया दिया', 'Rent'),
+            ('दवा ली', 'Healthcare'),
+            ('कपड़े खरीदे', 'Shopping'),
+            ('उधार दिया', 'Transfer'),
+        ]:
+            self.assertCategory(text, expected)
+
+    def test_devanagari_boundary_rejects_a_different_word(self):
+        """दाल (lentils) must not fire on दालचीनी (cinnamon)."""
+        import re
+        from sms_parser.transaction_creator import _bounded
+        self.assertIsNone(re.search(_bounded('दाल'), 'दालचीनी लिया'))
+        self.assertIsNotNone(re.search(_bounded('दाल'), 'दालें लीं'))  # inflected form
+
+    def test_bank_boilerplate_is_not_hijacked(self):
+        """Hinglish words must not fire on English bank text."""
+        for text in ['Auto Debit Mandate', 'Auto Pay ICICI', 'autopay renewal',
+                     'Payroll credited', 'Message from bank', 'Copy of statement',
+                     'Processing fee charged', 'Late fee levied', 'SEBI registration']:
+            cat = categorize_from_text(text)
+            self.assertIsNone(cat, f'{text!r} wrongly matched {cat.name if cat else None}')
