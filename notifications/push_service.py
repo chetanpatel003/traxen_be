@@ -85,21 +85,27 @@ def send_to_tokens(tokens, title, body, data=None, channel=DEFAULT_CHANNEL):
     #     (killed, battery-restricted, or simply an older build with no background
     #     handler) NOTHING is shown at all.
     #
-    # Being seen matters more than the buttons, so we send both. In the FOREGROUND
-    # Android does not auto-display, so onMessage still renders it via Notifee with the
-    # full actions — no duplicate. `data` is always included so the client has the
-    # transaction context in every state.
+    # Being seen matters more than the buttons, so we send both.
+    #
+    # The cost of sending both is that BOTH renderers can fire for one push — Android's
+    # tray plus the client's Notifee call — which showed each transaction twice. The
+    # `tag` below is the fix: the client renders with the same id, and Android replaces
+    # a notification that shares a tag rather than stacking it. One transaction, one
+    # slot, whichever path draws it (and a re-send updates in place instead of piling up).
     payload = {**data, 'title': str(title), 'body': str(body), 'channel': str(channel)}
+    txn_id = data.get('transaction_id')
     message = messaging.MulticastMessage(
         tokens=tokens,
         data=payload,
         notification=messaging.Notification(title=title, body=body),
         android=messaging.AndroidConfig(
             priority='high',
+            collapse_key=f'txn-{txn_id}' if txn_id else None,
             notification=messaging.AndroidNotification(
                 channel_id=channel,
                 color='#3A7DFF',
                 default_sound=True,
+                tag=f'txn-{txn_id}' if txn_id else None,
             ),
         ),
     )

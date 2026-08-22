@@ -1,4 +1,5 @@
 import re
+from django.db import IntegrityError, transaction as db_transaction
 from django.utils import timezone
 from decimal import Decimal
 from typing import Optional, Dict, Any
@@ -345,13 +346,16 @@ def get_or_create_category(transaction_type: str, merchant: str = None, category
 
 def generate_sms_hash(sender: str, body: str, received_at, amount: Decimal) -> str:
     """
-    Generate a unique hash for an SMS to prevent duplicates
-    Uses sender, body, timestamp, and amount to create unique identifier
+    Stable dedup key for an SMS-derived transaction: sender + body + amount.
+
+    ``received_at`` is accepted for call-compatibility but deliberately NOT hashed.
+    The same SMS can be delivered by two capture paths (the background broadcast
+    receiver and the in-app inbox sync) whose timestamps differ by a second or two;
+    including it produced different hashes for the same message and created duplicate
+    transactions. Bank SMS carry unique reference numbers, so sender+body+amount
+    identifies the event.
     """
-    # Create a string combining key SMS attributes
-    unique_string = f"{sender}|{body}|{received_at.isoformat()}|{amount}"
-    
-    # Generate SHA256 hash
+    unique_string = f"{sender}|{body}|{amount}"
     return hashlib.sha256(unique_string.encode('utf-8')).hexdigest()
 
 
@@ -519,23 +523,35 @@ def create_transaction_from_sms(
         else:
             description = "Income"
     
-    # Create transaction with unique hash
-    transaction = Transaction.objects.create(
-        user=user,
-        account=account,
-        category=category,
-        merchant=merchant_obj,
-        merchant_raw=merchant_raw,
-        transaction_type=parsed_data['type'],
-        amount=parsed_data['amount'],
-        description=description,
-        date=sms.received_at,
-        is_auto=True,
-        is_refund=is_refund_sms(sms.message_body),
-        is_recurring=is_recurring_sms(sms.message_body),
-        sms_hash=sms_hash  # Store the unique hash
-    )
-    
+    # Create transaction with unique hash.
+    #
+    # The filter() check above is only a fast path: two captures of the same SMS can be
+    # processed concurrently, both see "no existing row", and both insert. The
+    # uniq_user_sms_hash DB constraint is what actually settles the race — the loser gets
+    # an IntegrityError here and bails out BEFORE touching the balance or notifying, so a
+    # duplicate delivery can neither double-count the money nor double-notify.
+    # Scoped in atomic() so the failed INSERT doesn't poison an outer transaction.
+    try:
+        with db_transaction.atomic():
+            transaction = Transaction.objects.create(
+                user=user,
+                account=account,
+                category=category,
+                merchant=merchant_obj,
+                merchant_raw=merchant_raw,
+                transaction_type=parsed_data['type'],
+                amount=parsed_data['amount'],
+                description=description,
+                date=sms.received_at,
+                is_auto=True,
+                is_refund=is_refund_sms(sms.message_body),
+                is_recurring=is_recurring_sms(sms.message_body),
+                sms_hash=sms_hash  # Store the unique hash
+            )
+    except IntegrityError:
+        print(f"Duplicate transaction race lost for user {user.id} (hash: {sms_hash[:16]}...), skipping")
+        return None
+
     # Update account balance
     if parsed_data['type'] == 'expense':
         account.current_balance -= Decimal(str(parsed_data['amount']))

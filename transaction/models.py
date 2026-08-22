@@ -241,6 +241,17 @@ class Transaction(models.Model):
         ordering = ['-date']
         verbose_name = 'Transaction'
         verbose_name_plural = 'Transactions'
+        constraints = [
+            # DB-level dedup. Application code checked "does this hash exist?" then
+            # inserted, which races: two captures of the same SMS arriving in the same
+            # second both saw "no" and both inserted, creating duplicate transactions
+            # (and duplicate notifications). Only the database can settle that.
+            models.UniqueConstraint(
+                fields=['user', 'sms_hash'],
+                condition=~models.Q(sms_hash=None) & ~models.Q(sms_hash=''),
+                name='uniq_user_sms_hash',
+            ),
+        ]
         indexes = [
             models.Index(fields=['sms_hash']),
             models.Index(fields=['merchant']),
