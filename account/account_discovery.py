@@ -25,17 +25,56 @@ class AccountDiscovery:
     # Bank name patterns
     BANK_PATTERNS = {
         'HDFC': ['HDFC', 'HDFCBK'],
-        'SBI': ['SBI', 'SBIINB', 'SBIPSG'],
-        'ICICI': ['ICICI', 'ICICIB'],
-        'Axis': ['AXIS', 'AXISBK'],
-        'Kotak': ['KOTAK', 'KOTAKBK'],
+        'SBI': ['SBI', 'SBIINB', 'SBIPSG', 'SBICRD'],
+        'ICICI': ['ICICI', 'ICICIB', 'ICICIT'],
+        'Axis': ['AXIS', 'AXISBK', 'AXISMR'],
+        'Kotak': ['KOTAK', 'KOTAKB', 'KOTAKBK'],
         'PNB': ['PNB', 'PNBSMS'],
         'BOI': ['BOI', 'BOISMS'],
+        'IDFC': ['IDFC', 'IDFCFB', 'IDFCBK'],
+        'Yes Bank': ['YESBNK', 'YESBK'],
+        'IndusInd': ['INDUSB', 'INDUSIND'],
+        'Bank of Baroda': ['BOBTXN', 'BARODA', 'BOBSMS'],
+        'Canara': ['CANBNK', 'CANARA'],
+        'Union Bank': ['UNIONB', 'UBIN'],
+        'Federal': ['FEDBNK', 'FEDERAL'],
+        'RBL': ['RBLBNK'],
+        'AU Bank': ['AUBANK', 'AUSFBL'],
+        'Bandhan': ['BDNBNK', 'BANDHAN'],
+        'IDBI': ['IDBIBK'],
+        'Indian Bank': ['INDBNK'],
+        'Central Bank': ['CBSSBI', 'CENTBK'],
         'Paytm': ['PAYTM', 'PAYTMB'],
         'GPay': ['GPAY', 'GOOGLEPAY'],
         'PhonePe': ['PHONEPE', 'PHONEP'],
         'Amazon Pay': ['AMAZNP', 'AMAZONPAY'],
     }
+
+    # Senders that transact but are NOT a bank account of the user's. Creating an account
+    # for these produced entries like "Lyca M *8052" (a telecom) and "Vm-Cds *2882" (a
+    # depository) in the user's own account list.
+    NON_BANK_SENDERS = {
+        # telecom
+        'LYCAMB', 'LYCA', 'AIRTEL', 'JIO', 'VODAFO', 'VIAIRT', 'BSNL', 'IDEA', 'VI',
+        # depositories, registrars, brokers
+        'CDSL', 'NSDL', 'KFINTECH', 'CAMSON', 'GROWW', 'ZERODH', 'UPSTOX', 'ANGELB',
+        'NSEIND', 'BSEIND', 'SEBIIN',
+        # government / utility / misc notification senders
+        'TRAIND', 'UIDAI', 'ITDEPT', 'EPFOHO', 'IRCTCI', 'MYGOV', 'DLTMSG',
+    }
+
+    # Indian SMS headers are "XX-SENDERID-Y": XX is the TELECOM OPERATOR prefix (VM, AX,
+    # JX, JD, AD, VD, CP, ...), Y is the category (S/T/P). Neither says anything about the
+    # bank. Reading the raw header meant one IDFC account arrived as four separate
+    # accounts — Vm-Idf, Ax-Idf, Jx-Idf, Vd-Idf — one per operator that carried the SMS.
+    _SENDER_CORE = re.compile(r'^(?:[A-Z]{2}-)?([A-Z0-9]+?)(?:-[A-Z])?$', re.IGNORECASE)
+
+    @classmethod
+    def normalize_sender(cls, sender: str) -> str:
+        """Strip the operator prefix and category suffix, leaving the sender's own id."""
+        cleaned = (sender or '').strip().upper()
+        match = cls._SENDER_CORE.match(cleaned)
+        return match.group(1) if match else cleaned
     
     def __init__(self, user: User):
         self.user = user
@@ -91,19 +130,32 @@ class AccountDiscovery:
         return created_accounts
     
     def _identify_bank(self, sender: str) -> Optional[str]:
-        """Identify bank name from SMS sender"""
-        sender_upper = sender.upper()
-        
+        """
+        Identify the bank behind an SMS sender, or None if this sender is not a bank.
+
+        Matching is on the NORMALISED sender id, never the raw header — the raw header
+        starts with the telecom operator's two-letter prefix, so the same bank arrives
+        under several different headers.
+        """
+        core = self.normalize_sender(sender)
+
         for bank_name, patterns in self.BANK_PATTERNS.items():
             for pattern in patterns:
-                if pattern in sender_upper:
+                if pattern in core:
                     return bank_name
-        
-        # Try to extract bank name from sender
-        # e.g., "HDFCBK" -> "HDFC Bank"
-        if len(sender) >= 3:
-            return sender[:6].title()
-        
+
+        if core in self.NON_BANK_SENDERS:
+            return None
+        if any(core.startswith(prefix) for prefix in self.NON_BANK_SENDERS):
+            return None
+
+        # An unrecognised sender is only treated as a bank when the id itself looks like a
+        # bank short-code. Falling back to a slice of the raw header is what created
+        # accounts named after telecom operators; an unknown sender now yields no account
+        # rather than a wrong one.
+        if len(core) >= 4 and core.isalpha():
+            return core.title()
+
         return None
     
     def _extract_account_number(self, message: str) -> Optional[str]:
