@@ -74,17 +74,34 @@ def send_to_tokens(tokens, title, body, data=None, channel=DEFAULT_CHANNEL):
 
     from firebase_admin import messaging
 
-    # DATA-ONLY message (no `notification` block) — REQUIRED so the client's
-    # setBackgroundMessageHandler runs when the app is backgrounded/quit and renders
-    # the notification via Notifee WITH its inline actions (Need / Want / Add note).
-    # A `notification` block would let Android auto-display it but SKIP the background
-    # handler entirely, which is why notifications "only showed when the app was open".
-    # Title/body ride inside data. High priority so FCM wakes the app promptly.
+    # HYBRID notification + data. The trade-off, deliberately chosen for reliability:
+    #
+    #   * With a `notification` block Android displays the message ITSELF, even when the
+    #     app is backgrounded/quit and no app code can run. The client's
+    #     setBackgroundMessageHandler does NOT fire, so there are no inline action
+    #     buttons in that state.
+    #   * A data-only message is the opposite: the app must render it, which gives the
+    #     Need/Want/Add-note actions everywhere — but if the app can't be started
+    #     (killed, battery-restricted, or simply an older build with no background
+    #     handler) NOTHING is shown at all.
+    #
+    # Being seen matters more than the buttons, so we send both. In the FOREGROUND
+    # Android does not auto-display, so onMessage still renders it via Notifee with the
+    # full actions — no duplicate. `data` is always included so the client has the
+    # transaction context in every state.
     payload = {**data, 'title': str(title), 'body': str(body), 'channel': str(channel)}
     message = messaging.MulticastMessage(
         tokens=tokens,
         data=payload,
-        android=messaging.AndroidConfig(priority='high'),
+        notification=messaging.Notification(title=title, body=body),
+        android=messaging.AndroidConfig(
+            priority='high',
+            notification=messaging.AndroidNotification(
+                channel_id=channel,
+                color='#3A7DFF',
+                default_sound=True,
+            ),
+        ),
     )
 
     try:
