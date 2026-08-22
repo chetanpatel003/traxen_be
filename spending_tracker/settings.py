@@ -198,6 +198,13 @@ USE_MOCK_OTP = os.getenv('USE_MOCK_OTP', 'True').lower() == 'true'
 FIREBASE_CREDENTIALS = os.getenv('FIREBASE_CREDENTIALS', '')
 FIREBASE_CREDENTIALS_JSON = os.getenv('FIREBASE_CREDENTIALS_JSON', '')
 
+# Add an FCM `notification` block alongside the data payload. Off by default: with it on,
+# Android's tray AND the app both render the push, giving two notifications per
+# transaction, and the tray copy has no Need/Want/Add-note actions. Turn it on only as a
+# fallback if pushes stop arriving while the app is force-stopped — the tray displays
+# without any app code running.
+PUSH_HYBRID_NOTIFICATION = os.getenv('PUSH_HYBRID_NOTIFICATION', 'False').lower() == 'true'
+
 # Google Sign-In — accepted OAuth client IDs (audiences) for verifying ID tokens.
 # Comma-separated. On Android with a serverClientId the token's `aud` is the WEB
 # client ID, so include that here (plus iOS client id if/when you add iOS).

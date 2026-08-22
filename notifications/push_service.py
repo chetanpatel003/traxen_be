@@ -85,28 +85,37 @@ def send_to_tokens(tokens, title, body, data=None, channel=DEFAULT_CHANNEL):
     #     (killed, battery-restricted, or simply an older build with no background
     #     handler) NOTHING is shown at all.
     #
-    # Being seen matters more than the buttons, so we send both.
+    # Sending BOTH was tried and produced two notifications per transaction: Android drew
+    # the notification block into the tray AND the app drew its own via Notifee, in
+    # separate slots. They cannot be merged — FCM's tray notification uses notification id
+    # 0 with its tag, while Notifee uses id.hashCode(), so no shared tag makes one replace
+    # the other.
     #
-    # The cost of sending both is that BOTH renderers can fire for one push — Android's
-    # tray plus the client's Notifee call — which showed each transaction twice. The
-    # `tag` below is the fix: the client renders with the same id, and Android replaces
-    # a notification that shares a tag rather than stacking it. One transaction, one
-    # slot, whichever path draws it (and a re-send updates in place instead of piling up).
+    # So we send DATA-ONLY and let the app be the single renderer. That is also the only
+    # arrangement that keeps the Need/Want/Add-note actions in the background, which is the
+    # point of the feature — a tray-rendered notification can't carry them.
+    #
+    # PUSH_HYBRID_NOTIFICATION re-adds the notification block. Turn it on only if pushes
+    # stop arriving when the app is force-stopped: it guarantees display without any app
+    # code, at the cost of the duplicate above and of losing the action buttons.
     payload = {**data, 'title': str(title), 'body': str(body), 'channel': str(channel)}
     txn_id = data.get('transaction_id')
+    tag = f'txn-{txn_id}' if txn_id else None
+    hybrid = getattr(settings, 'PUSH_HYBRID_NOTIFICATION', False)
     message = messaging.MulticastMessage(
         tokens=tokens,
         data=payload,
-        notification=messaging.Notification(title=title, body=body),
+        notification=messaging.Notification(title=title, body=body) if hybrid else None,
         android=messaging.AndroidConfig(
-            priority='high',
-            collapse_key=f'txn-{txn_id}' if txn_id else None,
+            priority='high',  # required: data-only messages are throttled otherwise, and
+                              # high priority is what wakes the app out of Doze to render.
+            collapse_key=tag,
             notification=messaging.AndroidNotification(
                 channel_id=channel,
                 color='#3A7DFF',
                 default_sound=True,
-                tag=f'txn-{txn_id}' if txn_id else None,
-            ),
+                tag=tag,
+            ) if hybrid else None,
         ),
     )
 
