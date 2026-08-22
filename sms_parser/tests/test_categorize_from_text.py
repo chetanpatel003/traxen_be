@@ -23,7 +23,6 @@ class CategorizeFromTextTest(TestCase):
         """Keywords match on word boundaries, not as bare substrings."""
         for text in [
             'Coca Cola',            # contains "ola"  -> was Transportation
-            'Chocolate for kids',   # contains "ola"  -> was Transportation
             'Motorola earphones',   # contains "ola"  -> was Transportation
             'Bill Gates donation',  # contains "bill" -> was Bills & Utilities
             'Gossip magazine',      # contains "sip"  -> was Investment
@@ -78,3 +77,60 @@ class CategorizeFromTextTest(TestCase):
         a = global_category('Groceries', '🛒')
         b = global_category('groceries', '🛒')   # case-insensitive lookup
         self.assertEqual(a.id, b.id)
+
+
+class TruncatedMerchantTest(TestCase):
+    """Bank SMS cut the merchant to ~11 characters, which whole-word matching cannot see.
+
+    Before brand-stem matching these all fell through to General Expense — and worse, the
+    miss was LEARNED into the global merchant map, so it could never be re-evaluated.
+    """
+
+    def assertCategory(self, text, expected):
+        cat = categorize_from_text(text)
+        self.assertIsNotNone(cat, f'{text!r} matched nothing (expected {expected})')
+        self.assertEqual(cat.name, expected, f'{text!r} -> {cat.name} (expected {expected})')
+
+    def test_truncated_brands_resolve(self):
+        for text, expected in [
+            ('Blink Comme', 'Groceries'),        # Blinkit Commerce
+            ('Zomato Cybs', 'Food & Dining'),
+            ('Pvr Limited', 'Entertainment'),
+            ('Cinepolis R', 'Entertainment'),
+            ('Amazonin', 'Shopping'),
+            ('1Mg Healthc', 'Healthcare'),
+            ('Tata 1Mg He', 'Healthcare'),
+            ('Jiohotstar', 'Entertainment'),
+        ]:
+            self.assertCategory(text, expected)
+
+    def test_brand_stems_are_start_anchored(self):
+        """Open-ended stems must still not fire mid-word — that was the original bug."""
+        for text in ['Business Park', 'Busy Bee Ltd', 'Motorola', 'Coca Cola',
+                     'Bill Gates', 'Gossip magazine']:
+            cat = categorize_from_text(text)
+            name = cat.name if cat else None
+            self.assertNotIn(name, {'Transportation', 'Bills & Utilities', 'Investment'},
+                             f'{text!r} wrongly matched {name}')
+
+
+class EverydayDescriptionTest(TestCase):
+    """Real user-typed descriptions that used to fall through to General Expense."""
+
+    def assertCategory(self, text, expected):
+        cat = categorize_from_text(text)
+        self.assertIsNotNone(cat, f'{text!r} matched nothing (expected {expected})')
+        self.assertEqual(cat.name, expected, f'{text!r} -> {cat.name} (expected {expected})')
+
+    def test_food_and_grocery_vocabulary(self):
+        for text, expected in [
+            ('Pav and cheesecake', 'Food & Dining'),
+            ('Chips and bread', 'Groceries'),
+            ('Milk and chocolate', 'Groceries'),
+            ('Electricity bill home', 'Bills & Utilities'),
+            ('Burger for Shahbaz and dev bhai', 'Food & Dining'),
+            ('Bus to Indore for anjali', 'Transportation'),
+            ('samosa and chai', 'Food & Dining'),
+            ('atta rice and dal', 'Groceries'),
+        ]:
+            self.assertCategory(text, expected)

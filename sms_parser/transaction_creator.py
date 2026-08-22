@@ -107,14 +107,25 @@ CATEGORY_KEYWORDS = [
       'home loan', 'car loan', 'personal loan'], 'EMI', '💳'),
     (['insurance', 'lic', 'mediclaim', 'policy premium', 'term plan'], 'Insurance', '🛡️'),
     # Groceries before Food & Dining (a supermarket run is not eating out).
+    # Staples you BUY are groceries; prepared dishes you EAT are Food & Dining.
     (['grocery', 'groceries', 'supermarket', 'bigbasket', 'blinkit', 'zepto', 'dmart',
       'jiomart', 'grofers', 'instamart', 'kirana', 'provisions', 'vegetables', 'sabzi',
       'fruits', 'milk', 'reliance fresh', 'more supermarket', 'nature basket',
-      'spencers', 'star bazaar'], 'Groceries', '🛒'),
+      'spencers', 'star bazaar',
+      'bread', 'eggs', 'rice', 'atta', 'flour', 'dal', 'pulses', 'sugar', 'salt',
+      'cooking oil', 'ghee', 'butter', 'curd', 'paneer', 'cheese', 'chips', 'biscuit',
+      'biscuits', 'namkeen', 'cereal', 'oats', 'maggi', 'noodles', 'spices', 'masala',
+      'onion', 'potato', 'tomato', 'chocolate', 'detergent', 'shampoo', 'soap', 'toothpaste',
+      'household', 'toiletries'], 'Groceries', '🛒'),
     (['swiggy', 'zomato', 'restaurant', 'cafe', 'coffee', 'food', 'dominos', 'pizza',
       'mcdonalds', 'kfc', 'subway', 'burger', 'starbucks', 'dhaba', 'bakery', 'biryani',
       'dinner', 'lunch', 'breakfast', 'brunch', 'snacks', 'eating out', 'takeaway',
-      'zepto cafe'], 'Food & Dining', '🍽️'),
+      'zepto cafe',
+      'pav', 'vada pav', 'samosa', 'dosa', 'idli', 'chaat', 'pani puri', 'momos',
+      'sandwich', 'roll', 'shawarma', 'thali', 'meal', 'meals', 'tiffin', 'canteen',
+      'cheesecake', 'pastry', 'dessert', 'ice cream', 'icecream', 'cake', 'donut',
+      'juice', 'shake', 'smoothie', 'chai', 'pub',
+      'swish', 'eatclub', 'faasos', 'behrouz', 'ovenstory', 'box8'], 'Food & Dining', '🍽️'),
     # Travel before Transportation: a flight/hotel is a trip, not a daily commute.
     (['flight', 'airline', 'indigo', 'vistara', 'spicejet', 'airbnb', 'oyo',
       'makemytrip', 'goibibo', 'yatra', 'irctc', 'holiday', 'vacation', 'trip',
@@ -138,8 +149,43 @@ CATEGORY_KEYWORDS = [
       'trading', 'nps', 'ppf'], 'Investment', '📈'),
 ]
 
+# Bank SMS TRUNCATE the merchant to ~11 characters, which defeats whole-word matching:
+# "Blinkit Foods" arrives as "Blink Comme", "Zomato Cybersecurity" as "Zomato Cybs",
+# "Amazon.in" as "Amazonin". These stems are matched START-anchored but open-ended
+# (\bstem, no closing \b) so a truncated name still resolves.
+#
+# Stems must be DISTINCTIVE brand fragments, never ordinary words — open-ended matching
+# on a short common word is exactly the substring bug this file already fixed once
+# ("bus" would swallow "business"). Every entry below is a brand, minimum 3 characters.
+BRAND_PREFIXES = [
+    (['blink', 'bigbask', 'instamar', 'jiomart', 'dmart', 'zepto', 'grofer',
+      'amazongroce', 'freshtoho', 'otipy'], 'Groceries', '🛒'),
+    (['zomato', 'swiggy', 'eatclub', 'faasos', 'behrouz', 'ovenstory', 'dominos',
+      'mcdonald', 'starbuck', 'chaayos', 'barbeque', 'haldiram', 'bikanerv',
+      'restaur'],  # "279 Restaur" — an ordinary word cut off, not a brand
+     'Food & Dining', '🍽️'),
+    (['pvr', 'inox', 'cinepolis', 'bookmysho', 'netflix', 'hotstar', 'jiohotstar',
+      'spotify', 'sonyliv', 'zee5'], 'Entertainment', '🎬'),
+    (['makemytr', 'goibibo', 'yatra', 'irctc', 'cleartrip', 'ixigo', 'airbnb',
+      'oyorooms', 'indigo6e'], 'Travel', '✈️'),
+    (['1mg', 'tata1mg', 'pharmeas', 'netmeds', 'apollopha', 'medplus', 'practo',
+      'cultfit', 'curefit'], 'Healthcare', '🏥'),
+    (['amazonin', 'amazonse', 'amazonindi', 'flipkart', 'myntra', 'ajio', 'meesho',
+      'nykaa', 'snapdeal', 'tatacliq'], 'Shopping', '🛍️'),
+    (['groww', 'zerodha', 'upstox', 'angelone', 'kuvera', 'indmoney'], 'Investment', '📈'),
+    (['airtel', 'jiopay', 'jiorecha', 'vodafone', 'bsnl', 'tatapower', 'adanielec',
+      'torrentpo', 'mahadiscom',
+      'utilit'],  # "Gpay Utilit" — "Utilities" cut off
+     'Bills & Utilities', '💡'),
+    (['lifestyle', 'reliancetr', 'shoppersst', 'westside', 'pantaloon', 'decathlo'],
+     'Shopping', '🛍️'),
+    (['uberindi', 'olacabs', 'rapido', 'fastag', 'indianoil', 'bharatpet',
+      'hpcl', 'iocl'], 'Transportation', '🚗'),
+]
+
 # One compiled word-boundary regex per category, built once.
 _COMPILED_KEYWORDS = None
+_COMPILED_PREFIXES = None
 
 
 def _compiled_keywords():
@@ -159,6 +205,21 @@ def _compiled_keywords():
     return _COMPILED_KEYWORDS
 
 
+# The categories that mean "we could not tell", not "this is what it is". They must never
+# be LEARNED into MerchantCategoryMap: an auto-learned global mapping outranks the keyword
+# table for every user forever, so writing a fallback there cements a miss as a fact. That
+# is how "Zomato Cybs", "Blinkit Foo", "Pvr Limited" and "Makemytrip" all became
+# General Expense globally, at confidence 0.8, and stopped ever being re-evaluated.
+PLACEHOLDER_CATEGORIES = {'general expense', 'other income', 'uncategorized',
+                          'uncategorised', 'miscellaneous', 'other'}
+
+
+def is_placeholder_category(category) -> bool:
+    """True when a category carries no information about what the spend actually was."""
+    name = getattr(category, 'name', category) or ''
+    return str(name).strip().lower() in PLACEHOLDER_CATEGORIES
+
+
 def global_category(name: str, icon: str = '', description: str = '') -> Category:
     """Fetch (or create) a GLOBAL category by name.
 
@@ -175,173 +236,124 @@ def global_category(name: str, icon: str = '', description: str = '') -> Categor
     return cat
 
 
+def _compiled_prefixes():
+    """Compile the truncated-brand table. Start-anchored, deliberately not end-anchored."""
+    global _COMPILED_PREFIXES
+    if _COMPILED_PREFIXES is None:
+        _COMPILED_PREFIXES = [
+            (re.compile(r'\b(?:%s)' % '|'.join(re.escape(w) for w in stems), re.I), name, icon)
+            for stems, name, icon in BRAND_PREFIXES
+        ]
+    return _COMPILED_PREFIXES
+
+
 def categorize_from_text(text: str, is_expense: bool = True) -> Optional[Category]:
     """
     Derive a Category from free text (a description and/or merchant) via keyword
     matching. Returns None when nothing matches, so the caller keeps the existing
     category. Unlike get_or_create_category(), this creates NO MerchantCategoryMap
     rows, so it is safe to run on arbitrary user-typed descriptions.
+
+    Whole words are tried first; only then the truncated-brand stems, so an exact word
+    always beats a partial brand match.
     """
     if not text:
         return None
     for pattern, name, icon in _compiled_keywords():
         if pattern.search(text):
             return global_category(name, icon)
+    for pattern, name, icon in _compiled_prefixes():
+        if pattern.search(text):
+            return global_category(name, icon)
     return None
 
 
-def get_or_create_category(transaction_type: str, merchant: str = None, category_name: str = None, user=None) -> Category:
+def get_or_create_category(transaction_type: str, merchant: str = None,
+                           category_name: str = None, user=None,
+                           description: str = None) -> Category:
     """
-    Get or create appropriate category based on transaction details.
-    Uses MerchantCategoryMap for intelligent category selection.
-    
+    Resolve the best Category for a transaction.
+
     Priority:
-    1. User-specific merchant mapping
-    2. Global merchant mapping
-    3. Keyword-based categorization
-    4. Default category
+    1. The user's own mapping for this merchant  (their correction always wins)
+    2. A user-typed DESCRIPTION                  (they told us what this was)
+    3. A global merchant mapping
+    4. Keywords in the merchant / parser-supplied category name
+    5. The "we could not tell" default
+
+    The description outranks the GLOBAL map because a global mapping is a guess learned
+    from other users' data, while a description is this user typing what they bought.
+    It does not outrank their OWN mapping, which is an explicit correction.
     """
     is_expense = (transaction_type == 'expense')
-    
-    # First, try to get category from MerchantCategoryMap
+
+    # 1. This user's explicit mapping.
+    if merchant and user is not None:
+        own = MerchantCategoryMap.objects.filter(
+            user=user, merchant__name__iexact=str(merchant), is_user_defined=True
+        ).select_related('category').first()
+        if own and own.category:
+            return own.category
+
+    # 2. A description the user actually wrote.
+    if description:
+        from_description = categorize_from_text(description, is_expense=is_expense)
+        if from_description:
+            return from_description
+
+    # 3. Global (and any remaining user) mapping.
     if merchant:
         mapped_category = MerchantCategoryMap.get_category_for_merchant(merchant, user)
-        if mapped_category:
+        if mapped_category and not is_placeholder_category(mapped_category):
             return mapped_category
-    
-    # Use provided category name if available
-    if category_name:
-        # Try exact match (case-insensitive)
-        category = Category.objects.filter(
-            name__iexact=category_name
-        ).first()
-        
-        if category:
-            # Create mapping for future use
-            if merchant:
-                MerchantCategoryMap.update_or_create_mapping(
-                    merchant, category, user=None, is_user_defined=False
-                )
-            return category
-        
-        # Try partial match
-        category = Category.objects.filter(
-            name__icontains=category_name
-        ).first()
-        
-        if category:
-            if merchant:
-                MerchantCategoryMap.update_or_create_mapping(
-                    merchant, category, user=None, is_user_defined=False
-                )
-            return category
-        
-        # Try reverse match (category name contains parsed name)
-        for cat in Category.objects.all():
-            if category_name.lower() in cat.name.lower() or cat.name.lower() in category_name.lower():
-                if merchant:
-                    MerchantCategoryMap.update_or_create_mapping(
-                        merchant, cat, user=None, is_user_defined=False
-                    )
-                return cat
-    
-    # Try to categorize based on merchant/description using keywords
-    if merchant:
-        merchant_lower = merchant.lower()
-        category = None
-        
-        # Groceries — checked BEFORE Food & Dining (supermarkets are not eating out)
-        if any(word in merchant_lower for word in ['grocery', 'groceries', 'supermarket', 'bigbasket',
-                                                   'blinkit', 'zepto', 'dmart', 'jiomart', 'kirana',
-                                                   'reliance fresh', 'more supermarket', 'spencer']):
-            category = Category.objects.get_or_create(
-                name='Groceries',
-                is_expense=True,
-                defaults={'description': 'Supermarkets, kirana, daily provisions', 'icon': '🛒'}
-            )[0]
 
-        # Food & Dining
-        elif any(word in merchant_lower for word in ['swiggy', 'zomato', 'restaurant', 'cafe', 'food', 'dominos', 'pizza', 'mcdonald', 'kfc', 'subway']):
-            category = Category.objects.get_or_create(
-                name='Food & Dining',
-                is_expense=True,
-                defaults={'description': 'Restaurants, cafes, food delivery', 'icon': '🍽️'}
-            )[0]
-        
-        # Transportation
-        elif any(word in merchant_lower for word in ['uber', 'ola', 'rapido', 'fuel', 'petrol', 'diesel', 'metro', 'bus', 'taxi']):
-            category = Category.objects.get_or_create(
-                name='Transportation',
-                is_expense=True,
-                defaults={'description': 'Fuel, taxi, public transport', 'icon': '🚗'}
-            )[0]
-        
-        # Shopping
-        elif any(word in merchant_lower for word in ['amazon', 'flipkart', 'myntra', 'ajio', 'shopping', 'mall', 'store']):
-            category = Category.objects.get_or_create(
-                name='Shopping',
-                is_expense=True,
-                defaults={'description': 'Clothing, electronics, online shopping', 'icon': '🛍️'}
-            )[0]
-        
-        # Bills & Utilities
-        elif any(word in merchant_lower for word in ['electricity', 'water', 'gas', 'internet', 'broadband', 'mobile', 'recharge', 'bill', 'utility']):
-            category = Category.objects.get_or_create(
-                name='Bills & Utilities',
-                is_expense=True,
-                defaults={'description': 'Electricity, water, internet, phone bills', 'icon': '💡'}
-            )[0]
-        
-        # Entertainment
-        elif any(word in merchant_lower for word in ['netflix', 'prime', 'hotstar', 'spotify', 'movie', 'cinema', 'theatre', 'game']):
-            category = Category.objects.get_or_create(
-                name='Entertainment',
-                is_expense=True,
-                defaults={'description': 'Movies, streaming, games, events', 'icon': '🎬'}
-            )[0]
-        
-        # Healthcare
-        elif any(word in merchant_lower for word in ['hospital', 'clinic', 'doctor', 'pharmacy', 'medicine', 'medical', 'health']):
-            category = Category.objects.get_or_create(
-                name='Healthcare',
-                is_expense=True,
-                defaults={'description': 'Medical, pharmacy, insurance', 'icon': '🏥'}
-            )[0]
-        
-        # Investment
-        elif any(word in merchant_lower for word in ['groww', 'zerodha', 'upstox', 'mutual', 'sip', 'stock', 'investment', 'trading']):
-            category = Category.objects.get_or_create(
-                name='Investment',
-                is_expense=True,
-                defaults={'description': 'Stocks, mutual funds, SIP', 'icon': '📈'}
-            )[0]
-        
-        # If category found via keywords, create mapping for future
+    # 4a. A category name supplied by the parser/LLM.
+    if category_name:
+        category = (Category.objects.filter(name__iexact=category_name).first()
+                    or Category.objects.filter(name__icontains=category_name).first())
         if category:
-            MerchantCategoryMap.update_or_create_mapping(
-                merchant, category, user=None, is_user_defined=False
-            )
+            _learn_global_mapping(merchant, category)
             return category
-    
-    # Default categories
-    if is_expense:
-        default_name = 'General Expense'
-        icon = '💰'
-    else:
-        default_name = 'Other Income'
-        icon = '💵'
-    
-    # Get or create default category
-    category = Category.objects.get_or_create(
+
+    # 4b. Keywords in the merchant string. This used to be a second, divergent copy of
+    # the keyword table using bare substring matching — the very bug word-boundary
+    # matching was introduced to kill ("Motorola" -> Transportation via "ola",
+    # "Bill Gates" -> Bills, "gossip" -> Investment). It now shares one table.
+    if merchant:
+        category = categorize_from_text(str(merchant), is_expense=is_expense)
+        if category:
+            _learn_global_mapping(merchant, category)
+            return category
+
+    # 5. Default. Deliberately NOT written to MerchantCategoryMap — see
+    # _learn_global_mapping.
+    default_name = 'General Expense' if is_expense else 'Other Income'
+    icon = '💰' if is_expense else '💵'
+    return Category.objects.get_or_create(
         name=default_name,
         is_expense=is_expense,
-        defaults={
-            'description': f'Auto-created category for {transaction_type}',
-            'icon': icon
-        }
+        defaults={'description': f'Auto-created category for {transaction_type}',
+                  'icon': icon},
     )[0]
-    
-    return category
+
+
+def _learn_global_mapping(merchant, category):
+    """Record merchant -> category globally, but never a placeholder.
+
+    An auto-learned GLOBAL mapping outranks the keyword table for every user and is never
+    re-evaluated, so writing "we could not tell" there freezes a miss into a permanent
+    fact. That is how truncated names like "Zomato Cybs", "Blinkit Foo", "Pvr Limited" and
+    "Makemytrip" all ended up meaning General Expense for everyone.
+    """
+    if not merchant or not category or is_placeholder_category(category):
+        return
+    try:
+        MerchantCategoryMap.update_or_create_mapping(
+            merchant, category, user=None, is_user_defined=False
+        )
+    except Exception:
+        pass  # categorisation must never break transaction creation
+
 
 
 def generate_sms_hash(sender: str, body: str, received_at, amount: Decimal) -> str:

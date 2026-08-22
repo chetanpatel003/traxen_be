@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 from django.db import models
+from django.db.utils import NotSupportedError
 from django.contrib.auth.models import User
 from account.models import Account
 
@@ -120,8 +121,22 @@ class Merchant(models.Model):
             merchant.save(update_fields=['transaction_count', 'updated_at'])
             return merchant
         
-        # Try alias match
-        merchant = cls.objects.filter(aliases__contains=[normalized]).first()
+        # Try alias match.
+        #
+        # `aliases__contains` is a JSONField containment lookup that PostgreSQL supports
+        # and SQLite does not, so on the dev/test database this raised NotSupportedError
+        # and took the whole request with it — which is why no local test could exercise
+        # any code path that resolves a merchant. Fall back to an in-Python scan there:
+        # slower, but it only ever runs on the small dev dataset.
+        try:
+            merchant = cls.objects.filter(aliases__contains=[normalized]).first()
+        except NotSupportedError:
+            merchant = next(
+                (m for m in cls.objects.exclude(aliases=[]).only('id', 'aliases',
+                                                                 'transaction_count')
+                 if normalized in (m.aliases or [])),
+                None,
+            )
         if merchant:
             merchant.transaction_count += 1
             merchant.save(update_fields=['transaction_count', 'updated_at'])

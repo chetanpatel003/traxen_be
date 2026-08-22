@@ -383,6 +383,7 @@ class TransactionViewSet(viewsets.ModelViewSet):
         
         old_account = instance.account
         old_category = instance.category
+        old_description = instance.description
         old_goal = instance.goal
 
         logger.info(f"🔍 PROCEEDING WITH UPDATE - Transaction ID: {instance.id}")
@@ -425,21 +426,53 @@ class TransactionViewSet(viewsets.ModelViewSet):
 
         # Auto-categorize from a user-typed description (the "quick edit from
         # notification" flow sends description + need_or_want but no category).
-        self._auto_categorize_from_description(instance, request)
+        self._auto_categorize_from_description(instance, request, old_category, old_description)
 
         # Sync GoalContribution if goal changed
         self._sync_goal_contribution(instance, old_goal=old_goal)
 
+        # Re-serialize: DRF built the response BEFORE the post-processing above ran, so a
+        # category derived from the description was saved but not returned. The app renders
+        # the row straight from this payload, which made a correct save look like it had
+        # done nothing until the next refresh.
+        instance.refresh_from_db()
+        response.data = self.get_serializer(instance).data
+
         return response
 
-    def _auto_categorize_from_description(self, instance, request):
-        """When the request provides a ``description`` but no explicit category,
-        derive the category from the description (+ merchant) text. Respects an
-        explicit category choice in the same request; never fails the update."""
+    def _auto_categorize_from_description(self, instance, request, old_category=None,
+                                          old_description=None):
+        """When the request provides a ``description``, derive the category from the
+        description (+ merchant) text. Respects a deliberate category choice in the same
+        request; never fails the update.
+
+        A category in the payload is NOT proof the user chose one. The transaction editor
+        pre-fills the picker with the current category and posts it back on every save, so
+        treating "category present" as "user decided" silently disabled this for every
+        in-app edit — a transaction described as "Electricity bill home" stayed General
+        Expense. Only a category that DIFFERS from the one the row had BEFORE this request
+        is a real choice; comparing against the saved row can't work, because by the time
+        this runs the update has already been applied.
+        """
         data = request.data
         if 'description' not in data:
             return
-        if 'category_id' in data or 'category' in data:
+
+        sent_category = data.get('category_id', data.get('category'))
+        old_id = old_category.id if old_category else None
+        if sent_category not in (None, ''):
+            sent_id = getattr(sent_category, 'id', sent_category)
+            if str(sent_id) != str(old_id or ''):
+                return  # user picked a different category — that wins
+
+        # The editor also posts `description` back unchanged when the user is only editing
+        # the amount or the date. Re-deriving then would quietly undo a correction they
+        # made earlier, so only act when there is something new to act on: either the
+        # description actually changed, or the category is still the "we couldn't tell"
+        # default and can only improve.
+        from sms_parser.transaction_creator import is_placeholder_category
+        description_changed = (data.get('description') or '') != (old_description or '')
+        if not description_changed and old_category and not is_placeholder_category(old_category):
             return
         try:
             from sms_parser.transaction_creator import categorize_from_text
