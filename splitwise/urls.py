@@ -10,6 +10,8 @@ urlpatterns = [
     path('disconnect/', views.disconnect_view, name='splitwise-disconnect'),
 
     # Live proxy (nothing stored)
+    path('balance/', views.balance_view, name='splitwise-balance'),
+    path('activity/', views.activity_view, name='splitwise-activity'),
     path('me/', views.me_view, name='splitwise-me'),
     path('friends/', views.friends_view, name='splitwise-friends'),
     path('groups/', views.groups_view, name='splitwise-groups'),

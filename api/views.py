@@ -185,7 +185,18 @@ class TransactionViewSet(viewsets.ModelViewSet):
         date_to = self.request.query_params.get('date_to', None)
         if date_to:
             queryset = queryset.filter(date__lte=date_to)
-        
+
+        # Free-text search across the fields the user actually sees on a transaction row:
+        # the title/description, the payee, and the category name.
+        search = (self.request.query_params.get('search') or '').strip()
+        if search:
+            queryset = queryset.filter(
+                Q(description__icontains=search)
+                | Q(merchant_raw__icontains=search)
+                | Q(merchant__name__icontains=search)
+                | Q(category__name__icontains=search)
+            )
+
         return queryset
     
     def _update_merchant_category_mapping(self, instance, old_category=None):

@@ -8,6 +8,7 @@ from . import pending_transaction_views
 from . import learning_views
 from . import analytics_views
 from . import initial_sync_views
+from . import money_views
 
 router = DefaultRouter()
 router.register(r'accounts', views.AccountViewSet)
@@ -31,6 +32,19 @@ urlpatterns = [
     # Push notifications (device registration, preferences, feed) — /api/notifications/*
     path('notifications/', include('notifications.urls')),
     path('profile/emergency-fund/', views.emergency_fund_view, name='emergency-fund'),
+
+    # Money sources — the unified Home carousel (bank + card + Splitwise + cash) and the
+    # per-source header/summary/insights behind each tile.
+    path('money-sources/', money_views.money_sources_view, name='money-sources'),
+    path('money-sources/account/<int:account_id>/',
+         money_views.account_source_view, name='money-source-account'),
+    path('money-sources/account/<int:account_id>/insights/',
+         money_views.account_insights_view, name='money-source-account-insights'),
+
+    # Manually maintained cash
+    path('cash/categories/', money_views.cash_categories_view, name='cash-categories'),
+    path('cash/categories/<int:pk>/', money_views.cash_category_detail_view,
+         name='cash-category-detail'),
     
     # Authentication endpoints
     path('auth/signup/', auth_views.signup_view, name='signup'),

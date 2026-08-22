@@ -256,4 +256,5 @@ class Account(models.Model):
 
 # Import goal models so Django registers them in the 'account' app
 from .goal_models import Goal, GoalContribution  # noqa: E402, F401
+from .cash_models import CashCategory  # noqa: E402, F401
 

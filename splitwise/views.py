@@ -17,6 +17,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from transaction.models import Transaction
+from . import activity as activity_service
 from . import client as sw
 from . import services
 
@@ -181,5 +182,51 @@ def split_transaction_view(request, pk):
 def sync_view(request):
     try:
         return Response(services.sync_incoming(request.user))
+    except sw.SplitwiseError as e:
+        return _err(e)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def balance_view(request):
+    """
+    GET /api/splitwise/balance/ — the user's overall Splitwise position.
+
+    Returns `connected: False` rather than an error when Splitwise isn't set up, so the
+    Home carousel can decide whether to show the tile without treating it as a failure.
+    """
+    if not services.is_connected(request.user):
+        return Response({'connected': False, 'configured': sw.is_configured()})
+    try:
+        return Response(activity_service.net_balance(request.user))
+    except sw.SplitwiseError as e:
+        return _err(e)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def activity_view(request):
+    """
+    GET /api/splitwise/activity/?date_from=&date_to=&direction=&limit=
+
+    Period-aware activity for the Splitwise detail screen. `direction` is one of
+    all | you_owe | owes_you | settled.
+    """
+    if not services.is_connected(request.user):
+        return Response({'connected': False, 'activity': [], 'summary': {}})
+    try:
+        limit = min(int(request.GET.get('limit', 100)), 200)
+    except ValueError:
+        limit = 100
+    try:
+        payload = activity_service.activity(
+            request.user,
+            date_from=request.GET.get('date_from') or None,
+            date_to=request.GET.get('date_to') or None,
+            direction=(request.GET.get('direction') or 'all').lower(),
+            limit=limit,
+        )
+        payload['connected'] = True
+        return Response(payload)
     except sw.SplitwiseError as e:
         return _err(e)
