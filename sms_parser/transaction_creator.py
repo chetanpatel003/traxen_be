@@ -670,7 +670,8 @@ def create_transaction_from_sms(
                 is_auto=True,
                 is_refund=is_refund_sms(sms.message_body),
                 is_recurring=is_recurring_sms(sms.message_body),
-                sms_hash=sms_hash  # Store the unique hash
+                sms_hash=sms_hash,  # Store the unique hash
+                source_sms=sms,     # explicit link, so the origin is never re-derived
             )
     except IntegrityError:
         print(f"Duplicate transaction race lost for user {user.id} (hash: {sms_hash[:16]}...), skipping")

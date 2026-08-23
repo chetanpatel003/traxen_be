@@ -47,6 +47,10 @@ urlpatterns = [
     path('cash/categories/<int:pk>/', money_views.cash_category_detail_view,
          name='cash-category-detail'),
 
+    # The bank SMS a transaction was parsed from (read-only).
+    path('transactions/<int:pk>/source-sms/', money_views.transaction_source_sms_view,
+         name='transaction-source-sms'),
+
     # Manual balance correction — records the delta as an adjustment transaction.
     path('accounts/<int:pk>/adjust-balance/', profile_views.adjust_balance_view,
          name='account-adjust-balance'),

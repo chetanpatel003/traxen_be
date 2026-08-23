@@ -202,3 +202,77 @@ def cash_category_detail_view(request, pk):
                          'code': 'DUPLICATE_NAME'}, status=status.HTTP_400_BAD_REQUEST)
     serializer.save()
     return Response(_cash_payload(request.user))
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def transaction_source_sms_view(request, pk):
+    """
+    GET /api/transactions/<pk>/source-sms/ — the bank SMS this transaction was parsed from.
+
+    There is no foreign key from Transaction back to SMSMessage; the link is the
+    ``sms_hash``, which is derived from sender + body + amount. So candidates are narrowed
+    by user and a date window around the transaction, then matched by recomputing the hash.
+    Both the current and the legacy (timestamped) hash format are tried, because rows
+    created before the format changed still carry the old one.
+    """
+    from datetime import timedelta
+
+    from sms_parser.models import SMSMessage
+    from sms_parser.transaction_creator import generate_sms_hash
+
+    txn = Transaction.objects.filter(user=request.user, id=pk).first()
+    if not txn:
+        return Response({'error': 'Transaction not found', 'code': 'NOT_FOUND'},
+                        status=status.HTTP_404_NOT_FOUND)
+
+    # The explicit link, set at creation for anything parsed since the FK was added.
+    if txn.source_sms_id:
+        sms = txn.source_sms
+        return Response({
+            'available': True,
+            'sender': sms.sender,
+            'message': sms.message_body,
+            'received_at': sms.received_at.isoformat() if sms.received_at else None,
+        })
+
+    if not txn.sms_hash:
+        return Response({
+            'available': False,
+            'reason': 'manual',
+            'message': 'This transaction was added manually, not from an SMS.',
+        })
+
+    # Older rows predate the link. Fall back to the hash — narrowing by a date window,
+    # then trying the amount in both the quantised and unquantised forms, because the
+    # parser hashed the amount BEFORE the database rounded it to two places.
+    window_start = txn.date - timedelta(days=3)
+    window_end = txn.date + timedelta(days=3)
+    amounts = {txn.amount, txn.amount.normalize()}
+
+    for sms in SMSMessage.objects.filter(
+        user=request.user, received_at__gte=window_start, received_at__lte=window_end,
+    ).order_by('-received_at'):
+        for amount in amounts:
+            current = generate_sms_hash(sms.sender, sms.message_body, sms.received_at, amount)
+            legacy = _legacy_sms_hash(sms.sender, sms.message_body, sms.received_at, amount)
+            if txn.sms_hash in (current, legacy):
+                return Response({
+                    'available': True,
+                    'sender': sms.sender,
+                    'message': sms.message_body,
+                    'received_at': sms.received_at.isoformat() if sms.received_at else None,
+                })
+
+    return Response({
+        'available': False,
+        'reason': 'not_found',
+        'message': 'The original SMS is no longer linked to this transaction.',
+    })
+
+
+def _legacy_sms_hash(sender, body, received_at, amount):
+    """The hash format used before the timestamp was dropped from the key."""
+    import hashlib
+    unique = f'{sender}|{body}|{received_at.isoformat()}|{amount}'
+    return hashlib.sha256(unique.encode('utf-8')).hexdigest()

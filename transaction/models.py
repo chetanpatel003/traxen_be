@@ -241,6 +241,14 @@ class Transaction(models.Model):
                   "spending/income totals in analytics (authoritative over heuristic detection)."
     )
     sms_hash = models.CharField(max_length=64, null=True, blank=True, db_index=True)  # SMS dedup key — unique PER USER (checked in code), not globally
+    # The SMS this was parsed from. Stored explicitly rather than re-derived: the hash
+    # cannot be recomputed from a saved transaction, because the parser's amount
+    # (Decimal('405')) and the stored one (Decimal('405.00')) stringify differently and
+    # therefore hash differently. SET_NULL so pruning old SMS never deletes money records.
+    source_sms = models.ForeignKey(
+        'sms_parser.SMSMessage', on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='transactions',
+    )
     # Splitwise link: set when a split is pushed to, or imported from, Splitwise.
     # Used to dedupe imports and to show "already split". Not the Splitwise data itself.
     splitwise_expense_id = models.BigIntegerField(null=True, blank=True, db_index=True)
