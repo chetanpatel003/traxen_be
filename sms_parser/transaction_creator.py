@@ -683,10 +683,14 @@ def create_transaction_from_sms(
         account.current_balance += Decimal(str(parsed_data['amount']))
     account.save()
 
-    # Fire a push notification (best-effort; never breaks transaction creation).
+    # Fire pushes (best-effort; never breaks transaction creation). A new expense can
+    # also push a budget past a threshold, so that is re-checked here — it is the only
+    # moment the number actually changes.
     try:
-        from notifications.services import notify_transaction_created
+        from notifications.services import notify_budget_alert, notify_transaction_created
         notify_transaction_created(user, transaction)
+        if transaction.transaction_type == 'expense':
+            notify_budget_alert(user)
     except Exception:
         pass
 

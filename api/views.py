@@ -431,6 +431,16 @@ class TransactionViewSet(viewsets.ModelViewSet):
         # Sync GoalContribution if goal changed
         self._sync_goal_contribution(instance, old_goal=old_goal)
 
+        # A contribution can push a goal past a milestone. The sender walks every goal and
+        # dedups per milestone, so calling it broadly is idempotent — cheaper than trying
+        # to detect which of this method's several exit paths moved an amount.
+        try:
+            from notifications.services import notify_goal_update
+            if old_goal or instance.goal_id:
+                notify_goal_update(request.user)
+        except Exception:
+            pass
+
         # Re-serialize: DRF built the response BEFORE the post-processing above ran, so a
         # category derived from the description was saved but not returned. The app renders
         # the row straight from this payload, which made a correct save look like it had
