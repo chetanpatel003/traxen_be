@@ -27,6 +27,26 @@ class TransactionParser:
         # Balance alerts (no transaction happened)
         r'avg\.?\s*bal\.?\s*maintained',
         r'non-maintenance charges',
+        # BILL / PAYMENT DUE REMINDERS — nothing has moved yet, so these are not
+        # transactions. A credit-card bill notice carries a large amount ("Payment of INR
+        # 61334.57 ... is due on 04-08-26"), so treating one as spend badly distorts both
+        # the account balance and the month's totals.
+        r'\bis due on\b',
+        r'\bpayment (?:is )?due\b',
+        r'\bminimum amount due\b',
+        r'\btotal amount due\b',
+        r'\bamount due\b',
+        r'\bdue date\b',
+        r'\bignore if (?:already )?paid\b',
+        r'\bpay (?:by|before)\s+\d',
+        r'\bkindly pay\b',
+        r'\bplease pay\b',
+        # FUTURE debits — announced, not yet made.
+        r'\bwill be (?:debited|deducted|auto-?debited)\b',
+        r'\bwould be debited\b',
+        # Statements / bills being generated is not spending either.
+        r'\b(?:statement|bill) (?:has been |is )?(?:generated|ready)\b',
+        r'\byour (?:credit card )?(?:statement|bill) for\b',
         # EMI reminders (not a debit yet)
         r'emi is due on',
         r'emi due on',
