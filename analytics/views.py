@@ -208,3 +208,60 @@ def _resolve_for_health(user, range_key, start_date, end_date):
         end_date.isoformat() if end_date else None,
     )
     return health.build_health(user, resolved)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def weekly_spending(request):
+    """
+    GET /api/analytics/weekly-spending/ — spend per day for the current week (Mon–Sun).
+
+    Built from the same transfer-clean scope the rest of analytics uses, so the Home chart
+    cannot disagree with the Analytics page. Days that have not happened yet are returned
+    with `future: true` rather than a zero, so the chart can stop the line at today
+    instead of drawing a cliff to the floor.
+    """
+    from datetime import timedelta
+    from decimal import Decimal
+
+    from django.db.models import Sum
+    from django.db.models.functions import TruncDate
+
+    from .services.transfers import AnalyticsScope
+
+    today = timezone.localtime().date()
+    monday = today - timedelta(days=today.weekday())
+    start = timezone.make_aware(datetime.combine(monday, datetime.min.time()))
+    end = timezone.localtime()
+
+    try:
+        scope = AnalyticsScope(request.user, start, end)
+        rows = (scope.expense_qs.annotate(d=TruncDate('date'))
+                .values('d').annotate(t=Sum('amount')))
+        by_day = {r['d']: Decimal(str(r['t'] or 0)) for r in rows if r['d']}
+
+        names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+        days = []
+        for i in range(7):
+            day = monday + timedelta(days=i)
+            amount = by_day.get(day, Decimal('0.00'))
+            days.append({
+                'day': names[i],
+                'date': day.isoformat(),
+                'amount': str(amount.quantize(Decimal('0.01'))),
+                'future': day > today,
+                'today': day == today,
+            })
+
+        spent = [Decimal(d['amount']) for d in days if not d['future']]
+        total = sum(spent, Decimal('0.00'))
+        return Response({
+            'days': days,
+            'total': str(total.quantize(Decimal('0.01'))),
+            'average': str((total / len(spent)).quantize(Decimal('0.01'))) if spent else '0.00',
+            'week_start': monday.isoformat(),
+        })
+    except Exception:
+        logger.exception('weekly_spending failed')
+        return Response({'error': "Couldn't load this week's spending", 'code': 'WEEKLY_ERROR'},
+                        status=status.HTTP_500_INTERNAL_SERVER_ERROR)

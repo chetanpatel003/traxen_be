@@ -13,4 +13,6 @@ urlpatterns = [
     path('cards/', views.cards, name='analytics-cards'),
     # Detail payload for one card, fetched on tap so Home stays fast.
     path('card/<str:key>/', views.card_detail, name='analytics-card-detail'),
+    # Daily spend for the current week — powers the Home chart.
+    path('weekly-spending/', views.weekly_spending, name='analytics-weekly-spending'),
 ]
