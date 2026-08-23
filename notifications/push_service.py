@@ -112,7 +112,6 @@ def send_to_tokens(tokens, title, body, data=None, channel=DEFAULT_CHANNEL):
             collapse_key=tag,
             notification=messaging.AndroidNotification(
                 channel_id=channel,
-                color='#3A7DFF',
                 default_sound=True,
                 tag=tag,
             ) if hybrid else None,
