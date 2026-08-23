@@ -259,6 +259,19 @@ def _financial_health(income, expense, budget_bd, total_target, total_contrib, p
             'insight': 'Add income transactions to understand your financial health.',
             'state': None,
         }
+    # Income has to be materially related to the spending for a RATE to mean anything.
+    # A month funded by transfers or savings can leave a few hundred rupees of recorded
+    # income against six figures of spending, which yields a arithmetically-correct but
+    # useless "-36916%". Saying so is more honest than printing the number.
+    if _f(expense) > 0 and _f(income) < _f(expense) * 0.05:
+        return {
+            'available': False, 'reason': 'insufficient_income',
+            'message': 'Not enough income data',
+            'insight': ('Your spending this period was funded from transfers or savings '
+                        'rather than recorded income, so a health score would be misleading.'),
+            'state': None,
+        }
+
     savings_rate = _f(income - expense) / _f(income)
     expense_ratio = _f(expense) / _f(income)
     cash = _cashflow_score(savings_rate)
@@ -300,7 +313,9 @@ def _financial_health(income, expense, budget_bd, total_target, total_contrib, p
     return {
         'available': True, 'score': score, 'status': status, 'state': state,
         'income': str(_q(income)), 'expenses': str(_q(expense)), 'saved': str(_q(net)),
-        'savings_rate': round(savings_rate * 100),
+        # Clamped for display: beyond -100% the exact figure tells the user
+        # nothing they don't already know from the insight line.
+        'savings_rate': max(-100, min(100, round(savings_rate * 100))),
         'insight': insight,
     }
 

@@ -26,6 +26,19 @@ from .util import ZERO
 TRANSFER_WINDOW = timedelta(hours=24)
 
 
+# Categories that are MOVEMENT or SAVING, not consumption.
+#
+# Transfer: money changing hands or accounts. Neither income nor spending — counting it
+# as either double-counts the same rupee and distorts every derived figure.
+#
+# Investment: money set aside, not consumed. Treating an FD purchase as an expense makes
+# the savings rate (and therefore the health score) punish the user for saving, which is
+# the opposite of what the score is for. It is excluded from SPENDING only — the money
+# genuinely left the spending account, so it still affects the forecast balance.
+TRANSFER_CATEGORY_NAMES = ['Transfer', 'transfer', 'TRANSFER']
+SAVINGS_CATEGORY_NAMES = ['Investment', 'investment', 'INVESTMENT']
+
+
 def detect_transfer_ids(transactions) -> set:
     """Return the set of Transaction ids that look like internal transfers.
 
@@ -85,7 +98,16 @@ class AnalyticsScope:
             is_transfer=False, is_refund=False, splitwise_expense_id__isnull=True
         )
         self.transfer_ids = detect_transfer_ids(candidates)
-        self.base = base_all.exclude(is_transfer=True).exclude(id__in=self.transfer_ids)
+        self.base = (base_all
+                     .exclude(is_transfer=True)
+                     .exclude(id__in=self.transfer_ids)
+                     # A transaction CATEGORISED as a transfer is one, whether or not a
+                     # matching income exists. The heuristic above only sees movements
+                     # between two of the user's OWN accounts, so money sent to another
+                     # person ("Udhar", paying a friend) was landing in spending and
+                     # wrecking every derived figure. `is_transfer` is set on no rows in
+                     # practice, which is why the category has to be honoured.
+                     .exclude(category__name__in=TRANSFER_CATEGORY_NAMES))
 
     @property
     def income_qs(self):
@@ -93,8 +115,19 @@ class AnalyticsScope:
 
     @property
     def expense_qs(self):
-        """Gross expenses (excludes transfers and refund rows)."""
-        return self.base.filter(transaction_type='expense', is_refund=False)
+        """Gross expenses: excludes transfers, refunds, and money put aside."""
+        return (self.base
+                .filter(transaction_type='expense', is_refund=False)
+                .exclude(category__name__in=SAVINGS_CATEGORY_NAMES))
+
+    @property
+    def savings_qs(self):
+        """Money deliberately set aside in the window (investments, deposits)."""
+        return self.base.filter(transaction_type='expense', is_refund=False,
+                                category__name__in=SAVINGS_CATEGORY_NAMES)
+
+    def savings_total(self):
+        return self.savings_qs.aggregate(t=Sum('amount'))['t'] or ZERO
 
     @property
     def refund_qs(self):

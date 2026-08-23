@@ -22,7 +22,15 @@ from django.utils import timezone
 from .transfers import AnalyticsScope
 from .util import ZERO, money, pct, safe_div
 
-CLUSTER_WINDOW = timedelta(hours=6)
+# A burst of purchases in quick succession is the impulse signal. It needs to be
+# genuinely rapid and genuinely repeated: at 6 hours and 2 purchases, buying lunch and a
+# coffee the same afternoon counted as impulse, and 97% of all spending was flagged.
+CLUSTER_WINDOW = timedelta(hours=2)
+CLUSTER_MIN_PURCHASES = 3
+
+# Below this, a purchase is too small to be a meaningful impulse signal (a chai, a bus
+# fare). Keeps the figure about decisions the user might actually want to revisit.
+IMPULSE_MIN_AMOUNT = Decimal('200')
 WEEKDAY_NAMES = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
 
 
@@ -49,24 +57,30 @@ def _impulse(scope):
         .order_by('date')
     )
 
-    # Cluster flag: >=2 want purchases within 6h of each other.
+    # Cluster flag: CLUSTER_MIN_PURCHASES or more within CLUSTER_WINDOW of each other.
     in_cluster = set()
     for i, a in enumerate(wants):
+        window = [a]
         for b in wants[i + 1:]:
             if b['date'] - a['date'] > CLUSTER_WINDOW:
                 break
-            in_cluster.add(a['id'])
-            in_cluster.add(b['id'])
+            window.append(b)
+        if len(window) >= CLUSTER_MIN_PURCHASES:
+            in_cluster.update(w['id'] for w in window)
 
     items = []
     weekday_counts = defaultdict(int)
     total = ZERO
     for w in wants:
         dt = w['date']
-        late, weekend, cluster = _is_late_night(dt), _is_weekend(dt), w['id'] in in_cluster
-        if not (late or weekend or cluster):
+        # A weekend purchase is NOT impulsive on its own — Saturday is simply when
+        # people shop. It only counts alongside another signal.
+        late, cluster = _is_late_night(dt), w['id'] in in_cluster
+        if not (late or cluster):
             continue
-        reason = 'Late night' if late else 'Weekend' if weekend else 'Rapid succession'
+        if w['amount'] < IMPULSE_MIN_AMOUNT:
+            continue
+        reason = 'Late night' if late else 'Rapid succession'
         weekday_counts[dt.weekday()] += 1
         total += w['amount']
         items.append({
