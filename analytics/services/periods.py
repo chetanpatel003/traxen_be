@@ -33,6 +33,8 @@ SELECTION_MAP = {
     '90d': 'threeMonths', '3m': 'threeMonths', 'three_months': 'threeMonths', 'past_3_months': 'threeMonths',
     '6m': 'sixMonths', 'six_months': 'sixMonths',
     '1y': 'allTime', 'all_time': 'allTime', 'alltime': 'allTime',
+    'last_month': 'lastMonth', 'lastmonth': 'lastMonth', 'previous_month': 'lastMonth',
+    'this_year': 'thisYear', 'thisyear': 'thisYear', 'ytd': 'thisYear',
     'specific_month': 'specificMonth',
     'custom': 'customRange', 'custom_range': 'customRange',
 }
@@ -77,6 +79,20 @@ def resolve_trailing_window(selection, today, *, start_date=None, end_date=None,
         start = inception or (today - relativedelta(years=1))
         end = today
         prev_start = prev_end = None          # no "before all time" — comparison disabled
+        is_current = True
+    elif selection == 'lastMonth':
+        # A COMPLETED month: the window ends at that month's last day, not today, so the
+        # figures stop changing once the month is over.
+        mstart, mend = _month_bounds(tdate - relativedelta(months=1))
+        start, end = _aware(mstart), _aware(mend, end=True)
+        pms, pme = _month_bounds(mstart - relativedelta(months=1))
+        prev_start, prev_end = _aware(pms), _aware(pme, end=True)
+        is_current = False
+    elif selection == 'thisYear':
+        ystart = tdate.replace(month=1, day=1)
+        start, end = _aware(ystart), today
+        prev_start = _aware(ystart - relativedelta(years=1))
+        prev_end = _aware(ystart - timedelta(days=1), end=True)
         is_current = True
     elif selection == 'specificMonth':
         mstart, mend = _month_bounds(month)
@@ -125,6 +141,17 @@ def resolve_forecast_horizon(selection, today, *, start_date=None, end_date=None
     elif selection == 'allTime':
         # NOT all-history — the next 365 days (spec §7).
         start, end = today, today + timedelta(days=HORIZON_DAYS['allTime'])
+    elif selection == 'lastMonth':
+        # A finished month cannot be forecast — the caller falls back to what actually
+        # happened rather than projecting a past window (spec §4.4).
+        is_forecastable = False
+        mstart, mend = _month_bounds(tdate - relativedelta(months=1))
+        start, end = _aware(mstart), _aware(mend, end=True)
+    elif selection == 'thisYear':
+        # Forward to the end of the calendar year.
+        yend = tdate.replace(month=12, day=31)
+        start, end = today, _aware(yend, end=True)
+        velocity_anchor = _aware(tdate.replace(month=1, day=1))
     elif selection == 'specificMonth':
         mstart, mend = _month_bounds(month)
         if mstart.year == tdate.year and mstart.month == tdate.month:

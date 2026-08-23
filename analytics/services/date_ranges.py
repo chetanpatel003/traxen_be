@@ -21,13 +21,20 @@ class InvalidDateRange(ValueError):
 
 
 # Canonical range keys the resolver understands.
-SUPPORTED = {'today', '7d', '30d', 'this_month', '90d', '6m', '1y', 'all_time', 'custom'}
+SUPPORTED = {'today', '7d', '30d', 'this_month', 'last_month', 'this_year',
+             '90d', '6m', '1y', 'all_time', 'custom'}
 
 # UI dropdown labels (lowercased, spaces -> underscores) mapped to canonical keys.
+# NOTE: three resolvers exist — this one, engine.PERIOD_MAP and periods.SELECTION_MAP.
+# They must recognise the same UI keys or a period silently falls back to a different
+# window in one surface than another. Keep new keys in step across all three.
 ALIASES = {
     'this_week': '7d',
     'past_3_months': '90d',
     '3m': '90d',
+    'past_6_months': '6m',
+    'previous_month': 'last_month',
+    'ytd': 'this_year',
     'custom_range': 'custom',
 }
 
@@ -105,6 +112,14 @@ def resolve(user, range_key=None, start_date=None, end_date=None) -> ResolvedRan
         start, end = now - timedelta(days=30), now
     elif key == 'this_month':
         start, end = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0), now
+    elif key == 'last_month':
+        # A COMPLETED month: ends on that month's last day, not today.
+        this_month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        start = this_month_start - relativedelta(months=1)
+        end = this_month_start - timedelta(microseconds=1)
+    elif key == 'this_year':
+        start = now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
+        end = now
     elif key == '90d':
         start, end = now - timedelta(days=90), now
     elif key == '6m':

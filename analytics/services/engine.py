@@ -40,6 +40,8 @@ PERIOD_MAP = {
     'past_3_months': 'past_3_months', '90d': 'past_3_months', '3m': 'past_3_months',
     'past_6_months': 'past_6_months', '6m': 'past_6_months',
     'all_time': 'all_time', '1y': 'all_time',
+    'last_month': 'last_month', 'previous_month': 'last_month',
+    'this_year': 'this_year', 'ytd': 'this_year',
     'custom': 'custom', 'custom_range': 'custom',
 }
 
@@ -77,6 +79,24 @@ def _resolve_period(user, key, start_date, end_date, today):
         prev_start = _aware(pms)
         prev_end = _aware(mstart - timedelta(days=1), end=True)
         is_current, label = True, 'this month'
+    elif canon == 'last_month':
+        # A COMPLETED month — the window ends on that month's last day, not today, so the
+        # numbers stop moving once the month is over.
+        mstart = (tdate.replace(day=1) - relativedelta(months=1))
+        mend = tdate.replace(day=1) - timedelta(days=1)
+        start, end = _aware(mstart), _aware(mend, end=True)
+        days_total = days_elapsed = mend.day
+        pms = mstart - relativedelta(months=1)
+        prev_start = _aware(pms)
+        prev_end = _aware(mstart - timedelta(days=1), end=True)
+        is_current, label = False, 'last month'
+    elif canon == 'this_year':
+        ystart = tdate.replace(month=1, day=1)
+        start, end = _aware(ystart), today
+        days_total = days_elapsed = (tdate - ystart).days + 1
+        prev_start = _aware(ystart - relativedelta(years=1))
+        prev_end = _aware(ystart - timedelta(days=1), end=True)
+        is_current, label = True, 'this year'
     elif canon in ('past_3_months', 'past_6_months'):
         n = 90 if canon == 'past_3_months' else 180
         start, end = today - timedelta(days=n), today

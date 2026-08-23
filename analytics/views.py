@@ -116,3 +116,95 @@ def cards(request):
         return Response({'error': 'Could not compute analytics', 'code': 'ENGINE_ERROR'},
                         status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     return Response(result)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def card_detail(request, key):
+    """
+    Detail payload for ONE insight card.
+
+    Fetched only when a card is opened, so a heavy computation never delays Analytics
+    Home, and a failure here is confined to the card the user tapped (spec §24/§25).
+
+    key: financial-health | budget-performance | money-forecast | safe-to-spend
+    """
+    from datetime import date as _date
+    from .services import card_details, engine
+
+    range_key = request.query_params.get('range') or 'this_month'
+    start_date = end_date = None
+    try:
+        sd = request.query_params.get('start_date')
+        ed = request.query_params.get('end_date')
+        if sd:
+            start_date = datetime.strptime(sd, '%Y-%m-%d').date()
+        if ed:
+            end_date = datetime.strptime(ed, '%Y-%m-%d').date()
+    except ValueError:
+        return Response({'error': 'Bad date parameter (expected YYYY-MM-DD)',
+                         'code': 'INVALID_RANGE'}, status=status.HTTP_400_BAD_REQUEST)
+
+    valid = {'financial-health', 'budget-performance', 'money-forecast', 'safe-to-spend'}
+    if key not in valid:
+        return Response({'error': f'Unknown card {key!r}', 'code': 'UNKNOWN_CARD'},
+                        status=status.HTTP_404_NOT_FOUND)
+
+    try:
+        # The card summary comes from the SAME engine the home screen used, so a detail
+        # screen can never show a different headline number from the tile that opened it.
+        cards = engine.calculate(request.user, range_key, start_date, end_date)
+        period = cards.get('period', {})
+        payload = {'period': period}
+
+        if key == 'financial-health':
+            payload['card'] = cards.get('financialHealth', {})
+            # The 7-component breakdown lives in the health service; a component with no
+            # data reports available=False rather than a misleading zero.
+            resolved = _resolve_for_health(request.user, range_key, start_date, end_date)
+            payload['breakdown'] = resolved
+
+        elif key == 'budget-performance':
+            payload['card'] = cards.get('budgetPerformance', {})
+            p_start = _parse_iso(period.get('start_date'))
+            p_end = _parse_iso(period.get('end_date'))
+            if p_start and p_end:
+                payload['split'] = card_details.budget_split(request.user, p_start, p_end)
+
+        elif key == 'money-forecast':
+            card = cards.get('moneyForecast', {})
+            payload['card'] = card
+            if card.get('available'):
+                payload['series'] = card_details.forecast_series(
+                    request.user,
+                    _date.today(),
+                    int(card.get('horizon_days') or 30),
+                    card.get('projected_balance'),
+                )
+
+        elif key == 'safe-to-spend':
+            payload['card'] = cards.get('safeToSpend', {})
+
+        return Response(payload)
+    except Exception:
+        logger.exception('card_detail: failed for %s', key)
+        return Response({'error': "Couldn't calculate this insight", 'code': 'DETAIL_ERROR'},
+                        status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+def _parse_iso(value):
+    try:
+        return datetime.strptime(str(value)[:10], '%Y-%m-%d').date()
+    except (TypeError, ValueError):
+        return None
+
+
+def _resolve_for_health(user, range_key, start_date, end_date):
+    """The health score's component breakdown for the selected period."""
+    from .services import date_ranges, health
+    resolved = date_ranges.resolve(
+        user, range_key,
+        start_date.isoformat() if start_date else None,
+        end_date.isoformat() if end_date else None,
+    )
+    return health.build_health(user, resolved)

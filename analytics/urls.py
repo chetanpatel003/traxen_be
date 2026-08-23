@@ -11,4 +11,6 @@ urlpatterns = [
     path('behavior/', views.behavior, name='analytics-behavior'),
     # v2 rolling-horizon engine: the four cards from one endpoint (dual resolvers).
     path('cards/', views.cards, name='analytics-cards'),
+    # Detail payload for one card, fetched on tap so Home stays fast.
+    path('card/<str:key>/', views.card_detail, name='analytics-card-detail'),
 ]
