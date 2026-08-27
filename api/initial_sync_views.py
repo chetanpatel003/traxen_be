@@ -26,7 +26,10 @@ from .initial_sync_serializers import (
 @permission_classes([IsAuthenticated])
 def initial_sync_view(request):
     """
-    Handle initial 30-day SMS sync with optimized batch processing
+    Handle initial 3-month SMS sync with optimized batch processing
+
+    The window is set by the client (services/initialSyncService.js: SYNC_WINDOW_DAYS);
+    nothing here enforces it. This endpoint processes whatever batch it is given.
     
     POST /api/sms/initial-sync/
     
