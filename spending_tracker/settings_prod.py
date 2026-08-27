@@ -133,3 +133,12 @@ if not DEBUG:
             'LOCATION': 'traxen_cache_table',
         }
     }
+
+
+# Onboarding posts the user's whole SMS window in ONE request (up to MAX_SMS_LIMIT = 1500
+# messages, client-side). Measured against real prod data: 273 B/message average, so a
+# typical batch is ~0.4 MB — but the longest message on record is 1709 B, and an inbox
+# skewed to long promotional SMS lands at ~2.44 MB, against Django's 2.5 MB default. That
+# is 2% headroom, and exceeding it raises RequestDataTooBig -> a 400 mid-onboarding.
+# 10 MB restores real margin while staying well under nginx's client_max_body_size (20 MB).
+DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
