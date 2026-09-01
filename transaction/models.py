@@ -252,9 +252,26 @@ class Transaction(models.Model):
     # Splitwise link: set when a split is pushed to, or imported from, Splitwise.
     # Used to dedupe imports and to show "already split". Not the Splitwise data itself.
     splitwise_expense_id = models.BigIntegerField(null=True, blank=True, db_index=True)
+    user_share_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True,
+        help_text=(
+            "What this transaction actually cost THIS user, when that differs from "
+            "`amount`. Set when a transaction is split: pay 5000 and share 4000 of it "
+            "four ways and the user's share is 2000, so budgets should count 2000, not "
+            "5000. NULL means not split — the full amount is the user's, which is the "
+            "case for almost every transaction. Never write this directly; it is derived "
+            "in splitwise.services.split_transaction. Read it via `effective_amount`."
+        ),
+    )
     need_or_want = models.CharField(max_length=4, choices=NEED_OR_WANT_CHOICES, default='want')  # Defaults to 'want'
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    @property
+    def effective_amount(self):
+        """What this transaction cost THIS user: their share if it was split, else the
+        full amount. Use this anywhere spend is attributed to the user."""
+        return self.amount if self.user_share_amount is None else self.user_share_amount
 
     def __str__(self):
         merchant_str = self.merchant.display_name if self.merchant else self.merchant_raw or ""

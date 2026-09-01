@@ -20,6 +20,7 @@ from collections import defaultdict
 from decimal import Decimal
 
 from django.db.models import Sum
+from django.db.models.functions import Coalesce
 
 from .transfers import AnalyticsScope
 from .util import ZERO
@@ -92,10 +93,16 @@ def _prorated_budget_by_category(user, win_start, win_end):
 
 
 def _net_spend_by_category(scope):
+    # Budget spend is the user's SHARE, matching transaction.budget_utils.compute_progress.
+    # This card and the Budgets screen answer the same question, so they must count the
+    # same money — otherwise a split transaction makes the two disagree.
+    # `user_share_amount` is NULL unless a transaction was split, so Coalesce falls through
+    # to the full amount in the ordinary case.
+    share = Coalesce('user_share_amount', 'amount')
     gross = {r['category_id']: (r['t'] or ZERO)
-             for r in scope.expense_qs.values('category_id').annotate(t=Sum('amount'))}
+             for r in scope.expense_qs.values('category_id').annotate(t=Sum(share))}
     refunds = {r['category_id']: (r['t'] or ZERO)
-               for r in scope.refund_qs.values('category_id').annotate(t=Sum('amount'))}
+               for r in scope.refund_qs.values('category_id').annotate(t=Sum(share))}
     out = {}
     for cat_id, g in gross.items():
         net = g - refunds.get(cat_id, ZERO)

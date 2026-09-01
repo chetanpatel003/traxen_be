@@ -16,6 +16,7 @@ from decimal import Decimal
 
 from dateutil.relativedelta import relativedelta
 from django.db.models import Sum
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 ZERO = Decimal('0.00')
@@ -118,6 +119,12 @@ def compute_progress(budget, now=None):
     # One aggregate query: expense spend grouped by category within the period.
     # Transfers and refunds excluded (refunds not netted into budget spend in V1 —
     # documented gap, consistent with the analytics app).
+    #
+    # Spend is the user's SHARE, not the full ticket. Paying 5000 for a dinner split four
+    # ways costs the user 1250, and budgeting the whole 5000 against them would blow a
+    # budget on money their friends owe back. `user_share_amount` is set when a transaction
+    # is split and NULL otherwise, so Coalesce falls through to the full amount for the
+    # ordinary un-split case.
     from transaction.models import Transaction
     rows = (
         Transaction.objects
@@ -130,7 +137,7 @@ def compute_progress(budget, now=None):
             date__lte=end_dt,
         )
         .values('category_id')
-        .annotate(t=Sum('amount'))
+        .annotate(t=Sum(Coalesce('user_share_amount', 'amount')))
     )
     spent_by_cat = {r['category_id']: (r['t'] or ZERO) for r in rows}
 

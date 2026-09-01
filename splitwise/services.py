@@ -120,7 +120,8 @@ def split_transaction(user, transaction, participants, group_id=0, cost=None, de
         'group_id': group_id or 0,
         'currency_code': 'INR',
     }
-    for i, u in enumerate(_build_users(payer_id, cost, participants)):
+    users, payer_owed = _build_users(payer_id, cost, participants)
+    for i, u in enumerate(users):
         payload[f'users__{i}__user_id'] = u['user_id']
         payload[f'users__{i}__paid_share'] = u['paid_share']
         payload[f'users__{i}__owed_share'] = u['owed_share']
@@ -132,12 +133,28 @@ def split_transaction(user, transaction, participants, group_id=0, cost=None, de
         expense = client.create_expense(payload)
     if expense and expense.get('id'):
         transaction.splitwise_expense_id = expense['id']
-        transaction.save(update_fields=['splitwise_expense_id', 'updated_at'])
+        # What the transaction really cost this user. Two parts, and missing the first is
+        # the easy mistake: anything NOT put into the split (amount - cost) was never
+        # shared, so it is entirely theirs, on top of their share of what was split.
+        # Pay 5000, split only 4000 of it and owe 1000 of that -> 1000 + 1000 = 2000.
+        unsplit = (Decimal(str(transaction.amount)) - cost).quantize(TWO_DP)
+        if unsplit < 0:
+            # Splitting MORE than the transaction (a shared bill paid partly in cash, say).
+            # The user's share is then just their share; there is no unsplit remainder.
+            unsplit = Decimal('0.00')
+        transaction.user_share_amount = (unsplit + payer_owed).quantize(TWO_DP)
+        transaction.save(update_fields=[
+            'splitwise_expense_id', 'user_share_amount', 'updated_at',
+        ])
     return expense
 
 
 def _build_users(payer_id, cost, participants):
-    """The payer covers the full cost; everyone owes their own share."""
+    """The payer covers the full cost; everyone owes their own share.
+
+    Returns (users, payer_owed) — the payer's own share is needed by the caller to record
+    what the transaction actually cost this user, not just what left their account.
+    """
     users = []
     payer_owed = Decimal('0.00')
     for p in participants:
@@ -152,7 +169,7 @@ def _build_users(payer_id, cost, participants):
         'paid_share': str(cost),
         'owed_share': str(payer_owed),
     })
-    return users
+    return users, payer_owed
 
 
 # ---- Incoming import: Splitwise expenses -> Traxen transactions -----------

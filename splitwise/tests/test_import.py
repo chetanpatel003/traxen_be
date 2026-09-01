@@ -101,10 +101,14 @@ class SplitwiseImportTests(TestCase):
 
 class SplitwiseBuildUsersTests(TestCase):
     def test_payer_pays_full_cost_others_owe_shares(self):
-        users = services._build_users(payer_id=111, cost=Decimal('1200.00'), participants=[
-            {'user_id': 111, 'owed_share': '600.00'},
-            {'user_id': 222, 'owed_share': '600.00'},
-        ])
+        users, payer_owed = services._build_users(
+            payer_id=111, cost=Decimal('1200.00'), participants=[
+                {'user_id': 111, 'owed_share': '600.00'},
+                {'user_id': 222, 'owed_share': '600.00'},
+            ])
+        # The payer's own share is returned so the caller can record what the transaction
+        # actually cost this user, rather than what left their account.
+        self.assertEqual(payer_owed, Decimal('600.00'))
         # payer entry first, pays full, owes their share
         self.assertEqual(users[0]['user_id'], 111)
         self.assertEqual(users[0]['paid_share'], '1200.00')
