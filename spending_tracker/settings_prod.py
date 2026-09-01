@@ -142,3 +142,11 @@ if not DEBUG:
 # is 2% headroom, and exceeding it raises RequestDataTooBig -> a 400 mid-onboarding.
 # 10 MB restores real margin while staying well under nginx's client_max_body_size (20 MB).
 DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
+
+
+# Traxen is India-first: every user, every bank SMS, every rupee. The server runs on UTC,
+# and with TIME_ZONE inherited as 'UTC' every localtime() day boundary was 5h30m out — so
+# the "daily" summary covered 05:30 yesterday to 05:30 today, quiet hours were evaluated
+# against the wrong clock, and a late-evening transaction landed on the next day.
+# USE_TZ stays on, so timestamps are still STORED in UTC; only their interpretation moves.
+TIME_ZONE = 'Asia/Kolkata'

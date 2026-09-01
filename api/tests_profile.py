@@ -151,4 +151,8 @@ class AdjustBalanceTest(TestCase):
     def test_a_supplied_date_is_used(self):
         response = self.call({'balance': '1100', 'date': '2026-08-12'})
         txn = Transaction.objects.get(id=response.data['transaction_id'])
-        self.assertEqual(txn.date.date().isoformat(), '2026-08-12')
+        # Compared in LOCAL time, because the date the user picked is a local date.
+        # `txn.date` is stored in UTC, so midnight on the 12th in IST is 18:30 on the
+        # 11th in UTC — reading .date() off it directly asserts the wrong calendar.
+        self.assertEqual(
+            timezone.localtime(txn.date).date().isoformat(), '2026-08-12')
