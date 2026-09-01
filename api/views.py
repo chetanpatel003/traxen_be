@@ -607,6 +607,31 @@ class CategoryViewSet(viewsets.ModelViewSet):
             Q(user__isnull=True) | Q(user=self.request.user)
         ).order_by('id')
 
+    def create(self, request, *args, **kwargs):
+        """
+        Create a category, or hand back the one that already covers this name.
+
+        Without this, typing a name that already exists — most often a GLOBAL name like
+        'Rent' — minted a private duplicate. The two then split the user's data silently:
+        transactions auto-categorised to the global 'Rent' while a budget line pointed at
+        the private one, so the budget showed no spend against a category that plainly had
+        some. Reusing the visible match keeps one name meaning one thing.
+        """
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        name = (serializer.validated_data.get('name') or '').strip()
+
+        existing = self.get_queryset().filter(name__iexact=name).first() if name else None
+        if existing:
+            # 200, not 201: nothing was created. The client wants the id for this name,
+            # and by returning the existing one it lands on the same category the parser
+            # and every other screen already use.
+            return Response(self.get_serializer(existing).data, status=status.HTTP_200_OK)
+
+        self.perform_create(serializer)
+        headers = self.get_success_headers(serializer.data)
+        return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
+
     def perform_create(self, serializer):
         # A category a user creates belongs to that user only.
         serializer.save(user=self.request.user)
