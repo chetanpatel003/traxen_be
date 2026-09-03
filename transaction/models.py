@@ -301,6 +301,11 @@ class Transaction(models.Model):
             models.Index(fields=['user', '-date'], name='txn_user_date_idx'),
             models.Index(fields=['user', 'transaction_type', 'date'], name='txn_user_type_date_idx'),
             models.Index(fields=['user', 'category', 'date'], name='txn_user_cat_date_idx'),
+            # The account detail screen lists one account over a period. That was the only
+            # filter on the transactions endpoint with no composite to sit on — user,
+            # category and type each had one — so it fell back to filtering the user's
+            # whole history by account_id.
+            models.Index(fields=['user', 'account', '-date'], name='txn_user_acct_date_idx'),
         ]
 
 

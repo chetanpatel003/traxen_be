@@ -158,10 +158,15 @@ class SummaryTest(SenderTestBase):
 
 class QuietHoursTest(SenderTestBase):
     def test_quiet_hours_suppress_everything(self):
-        now = timezone.localtime().time()
+        # Built with timedelta rather than .replace(hour=...), which collapsed the window
+        # to a single instant at either end of the day: at 23:47, min(23, hour + 1) capped
+        # the end back onto `now`, so the microseconds it took to reach the check pushed
+        # the clock past it and nothing was suppressed. Shifting a datetime wraps correctly
+        # and always leaves a real two-hour window around now.
+        now_dt = timezone.localtime()
         self.prefs.quiet_hours_enabled = True
-        self.prefs.quiet_hours_start = now.replace(hour=max(0, now.hour - 1))
-        self.prefs.quiet_hours_end = now.replace(hour=min(23, now.hour + 1))
+        self.prefs.quiet_hours_start = (now_dt - timedelta(hours=1)).time()
+        self.prefs.quiet_hours_end = (now_dt + timedelta(hours=1)).time()
         self.prefs.save()
         self.spend(500)
         Goal.objects.create(user=self.user, name='G', target_amount=Decimal('100'),

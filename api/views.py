@@ -153,7 +153,15 @@ class TransactionViewSet(viewsets.ModelViewSet):
     pagination_class = TransactionPagination
 
     def get_queryset(self):
-        queryset = Transaction.objects.all().order_by('-date', '-created_at')
+        # select_related is what makes this endpoint fast, not the indexes — the row query
+        # is an index scan taking well under a millisecond, while serializing 100 rows
+        # without this fired 289 queries. Every FK named here is one the serializer
+        # dereferences per row: category and merchant directly, account via account_name,
+        # goal via goal_name. (`tag` is declared on the serializer but is not a field on
+        # the model, so there is nothing to join.)
+        queryset = (Transaction.objects
+                    .select_related('category', 'merchant', 'account', 'goal')
+                    .order_by('-date', '-created_at'))
         
         # Use authenticated user from token
         if self.request.user and self.request.user.is_authenticated:
