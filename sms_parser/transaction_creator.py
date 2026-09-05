@@ -617,12 +617,23 @@ def create_transaction_from_sms(
             )
     
     # Get or create category using parsed category name and MerchantCategoryMap
-    category = get_or_create_category(
-        parsed_data['type'],
-        parsed_data.get('merchant'),
-        parsed_data.get('category'),  # Use category from parser
-        user  # Pass user for user-specific mappings
-    )
+    # A transfer is categorised as one, so the ledger reads consistently and so the
+    # category-name exclusion in analytics.services.transfers agrees with the is_transfer
+    # flag. Without this a credit-card bill payment lands in an income category and reads
+    # as earnings in the UI, even though no total counts it.
+    if parsed_data.get('is_transfer'):
+        category = Category.objects.filter(
+            name__iexact='Transfer', user__isnull=True
+        ).first() or get_or_create_category(
+            parsed_data['type'], parsed_data.get('merchant'),
+            parsed_data.get('category'), user)
+    else:
+        category = get_or_create_category(
+            parsed_data['type'],
+            parsed_data.get('merchant'),
+            parsed_data.get('category'),  # Use category from parser
+            user  # Pass user for user-specific mappings
+        )
     
     # Get or create Merchant object using enhanced alias matching
     merchant_obj = None
@@ -670,6 +681,10 @@ def create_transaction_from_sms(
                 is_auto=True,
                 is_refund=is_refund_sms(sms.message_body),
                 is_recurring=is_recurring_sms(sms.message_body),
+                # Money between the user's own accounts. Recorded and balance-affecting,
+                # but excluded from every spending/income total so a credit-card bill
+                # payment is not counted on top of the purchases it settles.
+                is_transfer=bool(parsed_data.get('is_transfer')),
                 sms_hash=sms_hash,  # Store the unique hash
                 source_sms=sms,     # explicit link, so the origin is never re-derived
             )

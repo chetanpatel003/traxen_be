@@ -6,9 +6,11 @@ the card. The parser's `payment of Rs.X` debit pattern claimed it before the cre
 patterns were consulted, so the sign was inverted (fixed in sms_parser/parser.py).
 
 Each affected row needs three corrections:
-  1. transaction_type  expense -> income
-  2. account.current_balance  += 2 * amount  (it was subtracted; it should have been added)
-  3. the category, which is an *expense* category on what is now an income row
+  1. transaction_type  expense -> income   (a payment ON the card clears outstanding)
+  2. is_transfer = True — so no spending or income total counts it. The card's purchases
+     were already counted when they happened; the payment that settles them must not be.
+  3. account.current_balance  += 2 * amount  (it was subtracted; it should have been added)
+  4. the category, which is an *expense* category on what is now an income row
 
 Dry run by default:  python fix_inverted_card_payments.py
 Apply:               python fix_inverted_card_payments.py --apply
@@ -75,7 +77,7 @@ def main():
     for t in affected:
         acct = t.account
         print(f"[txn {t.id}] user={t.user_id} amount={t.amount} date={t.date:%Y-%m-%d}")
-        print(f"    type      : expense -> income")
+        print(f"    type      : expense -> income   (is_transfer -> True)")
         print(f"    category  : {t.category.name if t.category else None} -> "
               f"{target.name if target else '(unchanged)'}")
         print(f"    account   : {acct.name if acct else None}  (delta +{2 * t.amount})")
@@ -98,9 +100,10 @@ def main():
 
         for t in affected:
             t.transaction_type = 'income'
+            t.is_transfer = True
             if target:
                 t.category = target
-            t.save(update_fields=['transaction_type', 'category'])
+            t.save(update_fields=['transaction_type', 'category', 'is_transfer'])
 
             updated = PendingTransaction.objects.filter(
                 sms_message_id=t.source_sms_id, transaction_type='expense'

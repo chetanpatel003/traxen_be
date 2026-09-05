@@ -25,6 +25,9 @@ class CreditCardPaymentReceivedTest(TestCase):
         self.assertEqual(parsed['type'], 'income',
                          f'received payment must be income: {message[:70]!r}')
         self.assertEqual(str(parsed['amount']), amount)
+        # Credit on the card so the outstanding clears, but flagged so no total counts it.
+        self.assertTrue(parsed['is_transfer'],
+                        f'card bill payment must be a transfer: {message[:70]!r}')
 
     def test_payment_received_towards_credit_card(self):
         self.assertIncome(
@@ -51,6 +54,8 @@ class OutgoingPaymentsStayExpenseTest(TestCase):
         self.assertEqual(parsed['type'], 'expense',
                          f'outgoing payment must be expense: {message[:70]!r}')
         self.assertEqual(str(parsed['amount']), amount)
+        self.assertFalse(parsed['is_transfer'],
+                         f'real spending must not be a transfer: {message[:70]!r}')
 
     def test_payment_for_order_at_merchant(self):
         self.assertExpense(
@@ -73,3 +78,54 @@ class OutgoingPaymentsStayExpenseTest(TestCase):
         self.assertExpense(
             'Sent Rs.549.40\nFrom HDFC Bank A/C *5873\nTo AXIS BANK LIMITED\n'
             'On 11/07/26\nRef 126134245822', '549.40', sender='AD-HDFCBK-S')
+
+
+class TransferExcludedFromTotalsTest(TestCase):
+    """A transfer is recorded and moves the balance, but never reaches a total.
+
+    This is the whole point of the flag: the card's purchases were already counted as
+    spending, so the bill payment that settles them must not be counted again.
+    """
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+        from decimal import Decimal
+        from django.utils import timezone
+        from account.models import Account, AccountType
+        from transaction.models import Category, Transaction
+
+        self.user = User.objects.create_user('transferuser', password='x')
+        acct_type, _ = AccountType.objects.get_or_create(name='Credit Card')
+        self.account = Account.objects.create(
+            user=self.user, name='Axis *2449', type=acct_type,
+            current_balance=Decimal('0.00'))
+        self.category = Category.objects.create(name='General Expense', is_expense=True)
+        now = timezone.now()
+
+        # A real purchase on the card, and the bill payment that settles it.
+        self.purchase = Transaction.objects.create(
+            user=self.user, account=self.account, category=self.category,
+            transaction_type='expense', amount=Decimal('3179.67'), date=now)
+        self.settlement = Transaction.objects.create(
+            user=self.user, account=self.account, category=self.category,
+            transaction_type='income', amount=Decimal('3179.67'), date=now,
+            is_transfer=True)
+
+    def test_transfer_is_excluded_from_both_totals(self):
+        from datetime import timedelta
+        from decimal import Decimal
+        from django.utils import timezone
+        from analytics.services.transfers import AnalyticsScope
+
+        now = timezone.now()
+        scope = AnalyticsScope(self.user, now - timedelta(days=1), now + timedelta(days=1))
+        self.assertEqual(scope.expense_total(), Decimal('3179.67'),
+                         'the purchase is counted exactly once')
+        self.assertEqual(scope.income_total(), Decimal('0.00'),
+                         'the bill payment is not income')
+
+    def test_transfer_row_still_exists(self):
+        from transaction.models import Transaction
+        self.assertTrue(
+            Transaction.objects.filter(pk=self.settlement.pk).exists(),
+            'the transfer is excluded from totals, not from the ledger')

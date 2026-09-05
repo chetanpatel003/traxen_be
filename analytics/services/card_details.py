@@ -29,7 +29,10 @@ def _current_balance(user) -> Decimal:
 def _daily_net(user, start_date, end_date):
     """{date: net movement} — income positive, expense negative."""
     rows = (Transaction.objects
-            .filter(user=user, date__date__gte=start_date, date__date__lte=end_date)
+            # Transfers are excluded: the balance line must not step for money that only
+            # moved between the user's own accounts.
+            .filter(user=user, is_transfer=False,
+                    date__date__gte=start_date, date__date__lte=end_date)
             .annotate(d=TruncDate('date'))
             .values('d', 'transaction_type')
             .annotate(t=Sum('amount')))
@@ -90,7 +93,7 @@ def budget_split(user, start_date, end_date):
     negative, because a shortfall is already stated by the other two figures.
     """
     expenses = (Transaction.objects
-                .filter(user=user, transaction_type='expense',
+                .filter(user=user, transaction_type='expense', is_transfer=False,
                         date__date__gte=start_date, date__date__lte=end_date)
                 .values('need_or_want')
                 .annotate(t=Sum('amount')))
@@ -99,7 +102,7 @@ def budget_split(user, start_date, end_date):
     wants = by_flag.get('want', ZERO)
 
     income = Transaction.objects.filter(
-        user=user, transaction_type='income', is_refund=False,
+        user=user, transaction_type='income', is_refund=False, is_transfer=False,
         date__date__gte=start_date, date__date__lte=end_date,
     ).aggregate(t=Sum('amount'))['t'] or ZERO
     income = Decimal(str(income))

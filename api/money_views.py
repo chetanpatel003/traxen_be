@@ -43,7 +43,11 @@ def account_source_view(request, account_id):
         return Response({'error': 'Account not found', 'code': 'NOT_FOUND'},
                         status=status.HTTP_404_NOT_FOUND)
 
-    txns = Transaction.objects.filter(user=request.user, account=account)
+    # Transfers between the user's own accounts are excluded: a credit-card bill
+    # payment settles purchases that were already counted, so including it here
+    # would count the same rupee twice.
+    txns = Transaction.objects.filter(
+        user=request.user, account=account, is_transfer=False)
     date_from = request.query_params.get('date_from')
     date_to = request.query_params.get('date_to')
     if date_from:
@@ -85,8 +89,12 @@ def account_insights_view(request, account_id):
         return Response({'error': 'Account not found', 'code': 'NOT_FOUND'},
                         status=status.HTTP_404_NOT_FOUND)
 
+    # Transfers between the user's own accounts are excluded: a credit-card bill
+    # payment settles purchases that were already counted, so including it here
+    # would count the same rupee twice.
     txns = Transaction.objects.filter(
-        user=request.user, account=account, transaction_type='expense')
+        user=request.user, account=account, transaction_type='expense',
+        is_transfer=False)
     date_from = request.query_params.get('date_from')
     date_to = request.query_params.get('date_to')
     if date_from:

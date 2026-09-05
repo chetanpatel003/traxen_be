@@ -734,9 +734,12 @@ def dashboard_view(request):
     month_start = timezone.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     
     # Get monthly income
+    # is_transfer excluded throughout: money moved between the user's own accounts is
+    # neither income nor spending, and counting it as either double-counts the same rupee.
     monthly_income = Transaction.objects.filter(
         user=user,
         transaction_type='income',
+        is_transfer=False,
         date__gte=month_start
     ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
     
@@ -744,6 +747,7 @@ def dashboard_view(request):
     monthly_expense = Transaction.objects.filter(
         user=user,
         transaction_type='expense',
+        is_transfer=False,
         date__gte=month_start
     ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
     

@@ -73,6 +73,22 @@ class TransactionParser:
         r'mandate.*successfully (created|revoked|cancelled)',
     ]
 
+    # ── Internal transfers ──────────────────────────────────────────────────
+    # Money moving between the user's OWN accounts is neither income nor spending —
+    # counting it as either double-counts the same rupee. A credit-card bill payment is
+    # the common case: the card's purchases were already booked as expenses when they
+    # happened, so the payment that settles them must not be counted again.
+    #
+    # The row is still STORED and still moves the account balance — the card's
+    # outstanding only clears because this credit lands on it. It is excluded from
+    # totals, not from the ledger.
+    TRANSFER_PATTERNS = [
+        # "Payment of INR X has been received towards your <bank> Credit Card XXnnnn"
+        r'received\s+towards\s+your\b[^.\n]{0,60}?\bcredit\s+card\b',
+        # "Payment received towards your Card ending nnnn"
+        r'received\s+towards\s+your\b[^.\n]{0,40}?\bcard\b',
+    ]
+
     # ── Regex patterns ───────────────────────────────────────────────────────
     PATTERNS = {
         'debit': [
@@ -255,6 +271,16 @@ class TransactionParser:
         return any(re.search(p, message_lower) for p in TransactionParser.REJECT_PATTERNS)
 
     @staticmethod
+    def is_transfer_sms(message: str) -> bool:
+        """True when the SMS describes money moving between the user's own accounts.
+
+        Such a row is still recorded and still moves the balance; it is only kept out of
+        spending and income totals, so the same rupee is never counted twice.
+        """
+        message_lower = message.lower()
+        return any(re.search(p, message_lower) for p in TransactionParser.TRANSFER_PATTERNS)
+
+    @staticmethod
     def is_financial_sms(sender: str, message: str) -> bool:
         if TransactionParser.is_otp_sms(message):
             return False
@@ -385,6 +411,7 @@ class TransactionParser:
             'balance': None,
             'upi_id': None,
             'reference_no': None,
+            'is_transfer': False,
         }
 
         # ── Amount + type extraction ────────────────────────────────────────
@@ -409,6 +436,9 @@ class TransactionParser:
                               'has been charged', 'has been debited']
             if any(kw in message.lower() for kw in debit_override):
                 result['type'] = 'expense'
+
+        # ── Internal transfer ──────────────────────────────────────────────
+        result['is_transfer'] = TransactionParser.is_transfer_sms(message)
 
         # ── Balance ────────────────────────────────────────────────────────
         for pattern in TransactionParser.PATTERNS['balance']:
