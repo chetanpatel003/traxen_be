@@ -86,8 +86,18 @@ class TransactionParser:
             r'(?:transaction|txn)\s+of\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
             # "used for INR/Rs. X" (ICICI/Kotak CC)
             r'used\s+for\s+(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
-            # "payment of Rs.X to"
-            r'payment\s+of\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
+            # "payment of Rs.X to/at/for <someone>" — money going OUT.
+            # The amount must NOT be followed by a receipt verb. "Payment of INR 3179.67
+            # has been received towards your Credit Card" is money arriving ON the card
+            # (a bill payment), and letting this pattern claim it inverts the sign: the
+            # card's purchases were already booked as expenses when they happened, so
+            # booking the bill payment as one too counts the same rupees twice. Direction
+            # is carried by the verb after the amount, not by the noun "payment".
+            # `(?!\d|\.\d)` pins the amount to its full length first: without it the
+            # engine simply backtracks to a shorter number ("3179.6") so that the
+            # lookahead lands on "7 has been received" and passes anyway.
+            r'payment\s+of\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)(?!\d|\.\d)'
+            r'(?!\s+(?:has\s+|have\s+|had\s+|was\s+|is\s+)*(?:been\s+)?(?:received|credited))',
             # "debited for [text] of Rs.X" — SBI SI Fund Transfer
             r'debited\s+for\s+(?:[^₹\n]{0,40}?\s+of\s+)?(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
             # "charge/fee/penalty of Rs.X" — annual maintenance etc.
