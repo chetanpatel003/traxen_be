@@ -54,6 +54,22 @@ class TransactionParser:
         r'click here to (view|download|pay)',
         r'offer ends on',
         r'to know more',
+        # EMI CONVERSION OFFERS. An invitation to turn an ALREADY-MADE purchase into
+        # instalments — no money moves, and the purchase it names was often already
+        # captured from its own SMS, so booking this too double-counts it. Seen as:
+        # "Convert transaction of INR 10313 ... into FLEXI EMI ... Convert Now <link>".
+        # Distinct from the existing 'emi is due on' patterns, which are reminders about
+        # an EMI that already exists.
+        r'convert\s+(?:your\s+)?(?:transaction|purchase|spends?|txn|amount)\b.{0,80}?\binto\b.{0,30}?\bemi\b',
+        r'\bconvert now\b',
+        # LOYALTY / REWARD POINTS. Points are not rupees. "400 Bonus Points = Rs200
+        # credited to your Loyalty account" was being booked as 200 of income.
+        r'\b(?:bonus|reward|loyalty)\s+points?\b',
+        r'\bloyalty account\b',
+        # NPS / PENSION UNIT ALLOTMENT. A statement that units were allotted against a
+        # contribution, not a cash movement in the user's account.
+        # "PRAN XX2548: Units for Arrear contribution of Rs.9356.00 credited with NAV..."
+        r'\bpran\b.{0,60}\bunits?\b.{0,40}\bcontribution\b',
         # Trade confirmations (BSE/NSE)
         r'trade confirmation.*broker',
         r'traded value for',

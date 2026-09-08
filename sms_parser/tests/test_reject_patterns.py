@@ -50,6 +50,32 @@ class RejectsRemindersTest(TestCase):
         ]:
             self.assertRejected(message)
 
+    # ---- Offers and statements that are not money moving -------------------
+
+    def test_emi_conversion_offer_is_rejected(self):
+        """An invitation to convert an EXISTING purchase into instalments.
+
+        Nothing moves, and the purchase it names was often already captured from its own
+        SMS — so booking this as well double-counts the same rupees. Real case from prod:
+        it created a phantom Rs.10,313 expense.
+        """
+        self.assertRejected(
+            'Convert transaction of INR 10313 used for digital wallet top-up into FLEXI '
+            'EMI on your Axis Bank Credit Card. *T&Cs. Convert Now https://Axbk.in/x')
+
+    def test_loyalty_points_are_not_income(self):
+        """Points are not rupees, however the SMS phrases the equivalence."""
+        self.assertRejected(
+            'Rakhi Special @Vishal Mega Mart 400 Bonus Points = Rs200 credited to your '
+            'Loyalty account Valid only Today! Redeemable on minimum shopping Rs2000 T&C')
+
+    def test_nps_unit_allotment_is_not_income(self):
+        """A unit-allotment statement, not a cash movement in the user's account."""
+        self.assertRejected(
+            'PRAN XX2548: Units for Arrear contribution of Rs.9356.00 credited with '
+            'NAV of 17/08/26 -Protean')
+
+
 
 class KeepsRealTransactionsTest(TestCase):
     """The reminder patterns must not swallow actual debits and credits.
@@ -88,3 +114,19 @@ class KeepsRealTransactionsTest(TestCase):
         message = ('Rs.500.00 debited from A/c XX5873 on 12-08-26 to VPA merchant@upi. '
                    'Avl Bal Rs.1200.00')
         self.assertAccepted('AD-HDFCBK-S', message)
+
+    # ---- Guards against the new offer patterns over-reaching ---------------
+
+    def test_an_emi_that_actually_debited_still_parses(self):
+        """A real EMI debit must survive the 'convert ... into EMI' offer patterns."""
+        self.assertAccepted(
+            'AD-HDFCBK-S',
+            'Rs.4500.00 debited from HDFC Bank A/c XX5873 on 05-09-26 towards EMI for '
+            'Loan 12345. Avl Bal Rs.20000.00')
+
+    def test_a_genuine_credit_mentioning_rewards_elsewhere_still_parses(self):
+        """'reward' near a real credit is not enough on its own — the pattern needs
+        the word 'points'."""
+        self.assertAccepted(
+            'VM-HDFCBK-T',
+            'Rs.750.00 credited to HDFC Bank A/c XX5873 on 22-08-26 from VPA rewards@upi')
