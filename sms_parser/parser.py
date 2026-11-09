@@ -156,6 +156,8 @@ class TransactionParser:
             r'credit\s+of\s+(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
             # "Credited INR X" — SBI loan credit format
             r'credited\s+(?:inr|rs\.?|₹)\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
+            # "credited for INR X ... by NAME thru UPI" — PNB UPI credit
+            r'credited\s+for\s+(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
             # "refund of Rs.X" / "refunded Rs.X" — IRCTC/Blinkit refunds
             r'refund(?:ed)?\s+(?:of\s+)?(?:rs\.?|inr|₹)\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)',
             # "Amt X will be refunded" — IRCTC cancellation
@@ -171,7 +173,9 @@ class TransactionParser:
             r'a\/c\s+(?:no\.?)?\s*[xX*]*(\d{4,})',
             r'account\s+(?:no\.?)?\s*[xX*]*(\d{4,})',
             r'card\s+(?:no\.?)?\s*[xX*]*(\d{4,})',
-            r'acct?\s+[xX*]*(\d{4,})',
+            # "Ac XX1596" (PNB), "Acc 1234", "Acct XX1234". Was `acct?`, which demands
+            # "acc" and so never matched the two-letter "Ac".
+            r'\ba(?:c|cc|cct)\.?\s+[xX*]*(\d{4,})',
             r'a\/c\s*[xX*]*(\d{4,})',
         ],
         'upi': [
@@ -268,6 +272,8 @@ class TransactionParser:
     REFERENCE_PATTERNS = [
         r'\b(?:upi\s*ref(?:erence)?\s*(?:no|number)?|ref(?:erence)?\s*(?:no|number)|rrn|utr|imps\s*ref|neft\s*ref|txn\s*(?:id|no|#)|transaction\s*(?:id|no))\b\s*[:.#=-]?\s*([A-Za-z0-9]{6,22})',
         r'\bref\b\s*[:.#=-]?\s*(\d{6,22})',
+        # PNB: "(UPI:775620800463)" — the 12-digit UPI RRN
+        r'\bupi\s*:\s*(\d{12})\b',
     ]
 
     @staticmethod
@@ -353,6 +359,21 @@ class TransactionParser:
                 if merchant and len(merchant) > 1:
                     return merchant.title()
         return None
+
+    @staticmethod
+    def extract_thru_party(message: str) -> Optional[str]:
+        """
+        Counterparty in PNB UPI alerts, which name it before "thru":
+            "credited for INR 3050.00 on ... by RAJENDRA SINGH thru UPI"  -> payer
+            "debited INR 1200.00 Dt ... to NAGENDRA PURI G thru UPI:..."   -> payee
+        Without this the generic "to X" pattern picks up the footer
+        "Fwd this SMS to 9264092640 to block UPI-PNB" and names the payee "Block Upi-Pnb".
+        """
+        m = re.search(r'\b(?:by|to)\s+([A-Za-z][A-Za-z.\s]{1,40}?)\s+thru\b', message, re.IGNORECASE)
+        if not m:
+            return None
+        name = re.sub(r'\s+', ' ', m.group(1)).strip()
+        return name.title() if len(name) > 1 else None
 
     @staticmethod
     def extract_reference_no(message: str) -> Optional[str]:
@@ -478,7 +499,11 @@ class TransactionParser:
         if not merchant:
             merchant = TransactionParser.extract_hdfc_multiline_merchant(message)
 
-        # 3. Standard inline patterns
+        # 3. PNB "by/to NAME thru UPI"
+        if not merchant:
+            merchant = TransactionParser.extract_thru_party(message)
+
+        # 4. Standard inline patterns
         if not merchant:
             merchant_patterns = [
                 r'(?:at|to|from)\s+([A-Z][A-Za-z0-9\s&\-\.]{2,30}?)(?:\s+on|\s+using|\s+via|\s+avl|\s+ref|\.|$)',
