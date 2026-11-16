@@ -32,6 +32,9 @@ urlpatterns = [
 
     # Push notifications (device registration, preferences, feed) — /api/notifications/*
     path('notifications/', include('notifications.urls')),
+
+    # Trixy AI assistant (read-only chat over the user's own data) — /api/trixy/*
+    path('trixy/', include('trixy.urls')),
     path('profile/emergency-fund/', views.emergency_fund_view, name='emergency-fund'),
 
     # Money sources — the unified Home carousel (bank + card + Splitwise + cash) and the

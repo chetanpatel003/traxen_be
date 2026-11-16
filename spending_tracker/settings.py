@@ -51,7 +51,13 @@ INSTALLED_APPS = [
     'analytics',
     'splitwise',
     'notifications',
+    'trixy',
 ]
+
+# --- Trixy (read-only AI finance assistant via OpenRouter) ------------------
+# Missing key => POST /api/trixy/messages/ returns 503. Never hardcode the key.
+OPENROUTER_API_KEY = os.environ.get('OPENROUTER_API_KEY', '')
+TRIXY_MODEL = os.environ.get('TRIXY_MODEL', 'openrouter/free')
 
 # --- Splitwise integration (OAuth2) ---------------------------------------
 # Register an app at https://secure.splitwise.com/apps to obtain these.

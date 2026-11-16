@@ -150,3 +150,7 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 # against the wrong clock, and a late-evening transaction landed on the next day.
 # USE_TZ stays on, so timestamps are still STORED in UTC; only their interpretation moves.
 TIME_ZONE = 'Asia/Kolkata'
+
+# Trixy AI assistant (from environment; same names as settings.py)
+OPENROUTER_API_KEY = os.environ.get('OPENROUTER_API_KEY', '')
+TRIXY_MODEL = os.environ.get('TRIXY_MODEL', 'openrouter/free')
