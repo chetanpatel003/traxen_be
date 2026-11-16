@@ -35,6 +35,7 @@ TRANSFER_WINDOW = timedelta(hours=24)
 # the savings rate (and therefore the health score) punish the user for saving, which is
 # the opposite of what the score is for. It is excluded from SPENDING only — the money
 # genuinely left the spending account, so it still affects the forecast balance.
+# NOTE: no longer used to exclude rows from spend (see AnalyticsScope); kept for repair tooling.
 TRANSFER_CATEGORY_NAMES = ['Transfer', 'transfer', 'TRANSFER']
 SAVINGS_CATEGORY_NAMES = ['Investment', 'investment', 'INVESTMENT']
 
@@ -101,13 +102,13 @@ class AnalyticsScope:
         self.base = (base_all
                      .exclude(is_transfer=True)
                      .exclude(id__in=self.transfer_ids)
-                     # A transaction CATEGORISED as a transfer is one, whether or not a
-                     # matching income exists. The heuristic above only sees movements
-                     # between two of the user's OWN accounts, so money sent to another
-                     # person ("Udhar", paying a friend) was landing in spending and
-                     # wrecking every derived figure. `is_transfer` is set on no rows in
-                     # practice, which is why the category has to be honoured.
-                     .exclude(category__name__in=TRANSFER_CATEGORY_NAMES))
+                     # Spend means money paid out. A "Transfer" CATEGORY no longer removes a
+                     # row from totals (user decision 2026-11-16, superseding the earlier
+                     # "Udhar isn't spend" choice): the category was being assigned to
+                     # ordinary UPI purchases by the parser, hiding most of a user's real
+                     # spending. Only genuine internal movements are excluded: rows flagged
+                     # `is_transfer` and the matched own-account pairs above.
+                     )
 
     @property
     def income_qs(self):

@@ -132,9 +132,7 @@ def get_spending_summary(user, args):
 
 def search_transactions(user, args):
     from transaction.models import Transaction
-    from analytics.services.transfers import TRANSFER_CATEGORY_NAMES
     qs = (Transaction.objects.filter(user=user, is_transfer=False)
-          .exclude(category__name__in=TRANSFER_CATEGORY_NAMES)
           .select_related('merchant', 'category'))
     start, end = _parse_range(args, required=False)
     if start:

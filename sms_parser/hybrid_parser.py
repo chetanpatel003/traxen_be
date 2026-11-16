@@ -9,6 +9,7 @@ Layer 5: Learning system (apply user corrections)
 
 import json
 import logging
+import re
 from typing import Optional, Dict, Any, Tuple
 from decimal import Decimal
 from datetime import datetime
@@ -62,9 +63,10 @@ class HybridSMSParser:
         'sip': 'Investment',
         'mutual fund': 'Investment',
         'stock': 'Investment',
+        # NOTE: 'sent' and 'upi' were removed. UPI is a payment rail, not a category, and
+        # every HDFC UPI debit reads "Sent Rs.… To <merchant> … SMS BLOCK UPI", so they
+        # filed ordinary purchases under Transfer.
         'transfer': 'Transfer',
-        'sent': 'Transfer',
-        'upi': 'Transfer',
     }
     
     def __init__(self, use_llm: bool = True, llm_provider: str = 'openai'):
@@ -483,6 +485,11 @@ Be precise with amounts and conservative with confidence scores."""
         
         return merged, merged_conf
     
+    @staticmethod
+    def _keyword_in(keyword: str, text: str) -> bool:
+        """Whole-word match (optional plural), so 'sip' does not hit 'sipping'."""
+        return re.search(r'\b' + re.escape(keyword) + r'(?:s|es)?\b', text) is not None
+
     def _categorize_transaction(self, parsed: Dict) -> str:
         """
         Categorize transaction based on parsed data
@@ -495,7 +502,7 @@ Be precise with amounts and conservative with confidence scores."""
         text = f"{description} {merchant}"
         
         for keyword, category in self.CATEGORY_MAP.items():
-            if keyword in text:
+            if self._keyword_in(keyword, text):
                 return category
         
         # Default categories

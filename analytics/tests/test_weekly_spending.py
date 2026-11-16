@@ -70,12 +70,12 @@ class WeeklySpendingTest(TestCase):
         self.assertEqual(len(marked), 1)
         self.assertEqual(marked[0]['date'], self.today.isoformat())
 
-    def test_transfers_are_excluded(self):
-        """Money moved is not money spent — the chart must match Analytics."""
+    def test_transfer_category_counts_as_spend(self):
+        """Spent = money paid out (2026-11-16); only is_transfer rows / own-account pairs drop out."""
         self.spend(1000, self.monday)
         self.spend(5000, self.monday, category=self.transfer)
         by_day = {d['day']: d['amount'] for d in self.get().data['days']}
-        self.assertEqual(by_day['Mon'], '1000.00')
+        self.assertEqual(by_day['Mon'], '6000.00')
 
     def test_average_uses_only_elapsed_days(self):
         """Dividing by 7 mid-week would understate the daily rate."""

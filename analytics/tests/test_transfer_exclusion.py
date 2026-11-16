@@ -31,26 +31,31 @@ class TransferExclusionTest(TestCase):
         self.start = self.now - timedelta(days=30)
         self.end = self.now + timedelta(days=1)
 
-    def txn(self, amount, ttype='expense', category=None, account=None, days_ago=1):
+    def txn(self, amount, ttype='expense', category=None, account=None, days_ago=1, **extra):
         return Transaction.objects.create(
             user=self.user, account=account or self.a1, category=category,
             transaction_type=ttype, amount=Decimal(str(amount)),
-            date=self.now - timedelta(days=days_ago), description='t')
+            date=self.now - timedelta(days=days_ago), description='t', **extra)
 
     def scope(self):
         return AnalyticsScope(self.user, self.start, self.end)
 
-    def test_money_sent_to_a_person_is_not_spending(self):
-        """No matching income exists — the heuristic alone could never catch this."""
+    def test_money_sent_to_a_person_is_spending(self):
+        """Decision 2026-11-16: spent = money paid out. A Transfer CATEGORY no longer hides it
+        (the parser had filed ordinary UPI purchases there)."""
         self.txn(1000, category=self.food)
         self.txn(25000, category=self.transfer)   # "Vinod mistri"
+        self.assertEqual(self.scope().expense_total(), Decimal('26000'))
+
+    def test_flagged_transfer_is_still_excluded(self):
+        self.txn(1000, category=self.food)
+        self.txn(25000, category=self.transfer, is_transfer=True)
         self.assertEqual(self.scope().expense_total(), Decimal('1000'))
 
-    def test_transfer_income_is_not_income(self):
-        """Both sides are excluded, or the same rupee is counted twice."""
+    def test_transfer_category_income_counts_as_income(self):
         self.txn(5000, ttype='income', category=self.transfer)
         self.txn(20000, ttype='income', category=None)
-        self.assertEqual(self.scope().income_total(), Decimal('20000'))
+        self.assertEqual(self.scope().income_total(), Decimal('25000'))
 
     def test_investing_is_not_spending(self):
         """An FD purchase must not make the savings rate look worse."""
