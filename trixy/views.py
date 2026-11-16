@@ -1,4 +1,5 @@
 import logging
+import re
 
 from django.conf import settings
 from django.db.models import OuterRef, Subquery
@@ -35,8 +36,20 @@ def message_json(m):
             'cards': m.cards or [], 'status': m.status, 'created_at': m.created_at.isoformat()}
 
 
+def strip_markdown(text):
+    text = text or ''
+    text = re.sub(r'(?m)^\s{0,3}#{1,6}\s+', '', text)            # headings
+    text = re.sub(r'(?m)^\s*(?:[-*+]|\d+[.)])\s+', '', text)      # list bullets
+    text = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', text)          # links -> label
+    text = re.sub(r'(\*\*|__)(.+?)\1', r'\2', text, flags=re.S)  # bold
+    text = re.sub(r'(?<![\w*])[*_](?=\S)(.+?)(?<=\S)[*_](?![\w*])', r'\1', text, flags=re.S)  # italic
+    text = text.replace('`', '')
+    text = text.replace('**', '').replace('__', '')
+    return text
+
+
 def _preview(text, n=80):
-    text = ' '.join((text or '').split())
+    text = ' '.join(strip_markdown(text).split())
     return text if len(text) <= n else text[:n - 1].rstrip() + '…'
 
 

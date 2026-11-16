@@ -205,6 +205,16 @@ class EndpointTests(Base):
         self.assertIn(r.status_code, (401, 403))
 
 
+class PreviewTests(TestCase):
+    def test_strip_markdown_preview(self):
+        from trixy.views import _preview
+        md = "## Summary\n**Last week (9–15 Nov)**\n- **Spent:** ₹3,170 across `3` *txns*\n1. _Fuel_ top"
+        self.assertEqual(_preview(md, 200),
+                         "Summary Last week (9–15 Nov) Spent: ₹3,170 across 3 txns Fuel top")
+        self.assertTrue(_preview('word ' * 50).endswith('…'))
+        self.assertLessEqual(len(_preview('word ' * 50)), 80)
+
+
 @override_settings(OPENROUTER_API_KEY='test-key')
 class LoopTests(Base):
     @mock.patch('trixy.agent.requests.post')
